@@ -32,7 +32,8 @@ struct WaitCard: View {
     var onFocus: (Bool) -> Void = { _ in }
     /// The Summary instructions row in the same card (list look only); nil: none.
     var instructions: InstructionsRow? = nil
-    /// The iPhone's list look (its Models page); `instructions` implies it. False: the Mac's card.
+    /// The iPhone's list look (its Models page); `instructions` implies it. False: the Mac's card, the same list card
+    /// with the choice at the row's right (as its other menu rows) and the footnote always under it.
     var listLook = false
 
     private var isList: Bool { listLook || instructions != nil }
@@ -51,7 +52,7 @@ struct WaitCard: View {
     private var choice: WaitChoice { customChosen ? .custom : WaitChoice(minutes: stored) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: isList ? SettingsListMetrics.pageSpacing : 0) {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             if isList {
                 ListCard {
                     choiceMenu
@@ -70,7 +71,7 @@ struct WaitCard: View {
                     }
                 }
             } else {
-                SettingsCard {
+                ListCard {
                     choiceMenu
                     if choice == .custom {
                         customRow
@@ -79,12 +80,11 @@ struct WaitCard: View {
                 .disabled(!ranking.editable)
             }
             if invalid && choice == .custom {
-                AmberNote(text: SummaryCopy.waitHint, inset: isList ? 4 : 16)
+                AmberNote(text: SummaryCopy.waitHint, inset: 4)
                     .accessibilityIdentifier(AX.Summaries.waitHint)
             }
             if !isList {
-                SettingsFootnote(WaitChoice.footnote(minutes: stored))
-                    .accessibilityIdentifier(AX.Summaries.waitFootnote)
+                ListFootnote(WaitChoice.footnote(minutes: stored), id: AX.Summaries.waitFootnote)
             } else if stored > 0 {
                 ListFootnote(WaitChoice.footnote(minutes: stored), id: AX.Summaries.waitFootnote)
             }
@@ -141,8 +141,8 @@ struct WaitCard: View {
             .labelsHidden()
         } label: {
             if !isList {
-                ValueRow(systemImage: "hourglass", tint: .neutral, title: SummaryCopy.waitRow, value: choice.value,
-                         accessory: .menu)
+                // The Mac's row: the choice at the right, as Appearance and Language are.
+                SettingsListRow(SummaryCopy.waitRow, value: choice.value, accessory: .menu)
                     .multilineTextAlignment(.leading)
             } else {
                 // The board's row: the choice under the title, up-and-down chevrons at the right.
@@ -180,21 +180,12 @@ struct WaitCard: View {
 
     // MARK: Custom
 
-    #if os(macOS)
-    private static let textLeading: CGFloat = 12
-    private static let rowHeight: CGFloat = 36
-    #else
-    /// Under the menu row's title, past its icon tile.
-    private static let textLeading: CGFloat = 58
-    private static let rowHeight: CGFloat = DS.Size.settingsRow
-    #endif
-
-    /// "Wait up to [ 20 ] minutes", read as one sentence; VoiceOver reads the field as "Minutes to wait".
+    /// "Wait up to [ 20 ] minutes", read as one sentence; VoiceOver reads the field as "Minutes to wait". A row of
+    /// the card, which insets it; its words are set as the rows' titles.
     private var customRow: some View {
         HStack(spacing: 8) {
             Text(SummaryCopy.waitCustomLead)
-                .font(DS.Typo.rowTitle)
-                .tracking(-0.2)
+                .modifier(SettingsListTitleFont())
                 .foregroundStyle(DS.Colour.ink)
                 .accessibilityHidden(true)
             TextField(SummaryCopy.waitFieldLabel, text: $text, prompt: Text(verbatim: "20"))
@@ -211,16 +202,12 @@ struct WaitCard: View {
                 .accessibilityLabel(SummaryCopy.waitFieldLabel)
                 .accessibilityIdentifier(AX.Summaries.waitMinutes)
             Text(WaitEntry.unit(text))
-                .font(DS.Typo.rowTitle)
-                .tracking(-0.2)
+                .modifier(SettingsListTitleFont())
                 .foregroundStyle(DS.Colour.ink)
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
         }
-        // In the list look the card insets its rows itself.
-        .padding(.leading, isList ? 0 : Self.textLeading)
-        .padding(.trailing, isList ? 0 : ModelListCard.inset)
-        .frame(minHeight: Self.rowHeight)
+        .frame(minHeight: SettingsListMetrics.minHeight)
     }
 
     private func save() {
@@ -246,6 +233,7 @@ struct WaitCard: View {
 }
 
 /// A note in amber under a Settings card, as a footnote is placed: an entry that can't be saved, a list that is full.
+/// Set as the footnotes are (13 pt on the iPhone, 12 on the Mac).
 struct AmberNote: View {
     let text: String
     /// 16 under the older cards; 4 under a `ListCard`, as its footnotes are.
@@ -253,7 +241,7 @@ struct AmberNote: View {
 
     var body: some View {
         Text(text)
-            .font(DS.Typo.meta)
+            .modifier(SettingsListSubtitleFont())
             .lineSpacing(2)
             .foregroundStyle(DS.Colour.warningText)
             .fixedSize(horizontal: false, vertical: true)

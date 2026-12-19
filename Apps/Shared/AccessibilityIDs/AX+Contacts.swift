@@ -41,3 +41,18 @@ extension AX.Person {
     /// The "Voice" heading over a linked person's auto-label and samples ("5 samples · 12 recordings").
     static let voiceHeading = "person.voiceSummary"
 }
+
+extension AX.Contacts {
+    /// New Contact… (Settings → Sharing and the share sheet, 2026-12-19): the form and its fields.
+    enum NewContact {
+        static let sheet = "contacts.new"
+        static let givenName = "contacts.new.givenName"
+        static let familyName = "contacts.new.familyName"
+        static let organisation = "contacts.new.organisation"
+        static let phone = "contacts.new.phone"
+        static let email = "contacts.new.email"
+        static let error = "contacts.new.error"
+        static let cancel = "contacts.new.cancel"
+        static let save = "contacts.new.save"
+    }
+}

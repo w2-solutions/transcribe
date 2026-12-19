@@ -10,6 +10,11 @@ import TranscribeKit
 ///
 /// A grouped `List` (inset grouped on the iPhone), so an unnamed row's swipe-left Discard is the system's, clipped to
 /// the card as the board draws it. The Mac shows Discard on the row instead (2.13 may wrap this or draw its own list).
+///
+/// Glass build of 2026-12-19 (board P-People; `iphone-glass.md` "People"): a plain "People" title until a space
+/// exists (then the switcher); Everyone | Sharing With | Shared With You while there is any sharing; the unnamed
+/// voices under "Needs a name · 2", each with a play button for a clip of the voice and its dashed chip; the discard
+/// hint with a ✕ that hides it for good; the saved people under "People" ("4 people"), without the bars.
 struct PeopleView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -22,6 +27,8 @@ struct PeopleView: View {
 
     /// "Show all 12" pressed (not remembered).
     @State private var showAllUnnamed = false
+    /// Everyone, Sharing With or Shared With You (kept for the session).
+    @State private var filter: PeopleFilter = .everyone
     @State private var undo: PeopleDiscardUndo?
     @State private var errorText: String?
     /// Saves of the library's context while People is made (`onLibrarySave`): the key of `library`.
@@ -53,10 +60,32 @@ struct PeopleView: View {
         }
         let data = PeopleData(env: env, library: lib, spaces: spaces, showAllUnnamed: showAllUnnamed)
         VStack(spacing: 0) {
-            SpaceSwitcherView()
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
+            if spaces.isEmpty {
+                // No space yet: the screen's own title (the switcher would hold only "All").
+                Text("People")
+                    .scaledFont(size: 34, weight: .bold, relativeTo: .largeTitle)
+                    .tracking(-0.4)
+                    .foregroundStyle(DS.Colour.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier(AX.People.title)
+            } else {
+                SpaceSwitcherView()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+            }
+            if PeopleFilter.isOffered(data.content) {
+                PeopleFilterControl(selection: $filter)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 4)
+            }
             list(data)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -79,6 +108,7 @@ struct PeopleView: View {
 
     private func list(_ data: PeopleData) -> some View {
         let content = data.content
+        let shown = filter.resolved(for: content)
         return List {
             // Two saved voices with one name, another device on a different build (moved here from the old Voices
             // list at the swap, 2026-12-16).
@@ -89,8 +119,19 @@ struct PeopleView: View {
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
             }
-            if content.unnamedHeading != nil {
+            if shown.showsUnnamed, content.unnamedHeading != nil {
                 unnamedSection(content)
+            }
+            if let text = shown.emptyText(content) {
+                Section {
+                    Text(text)
+                        .font(DS.Typo.listBody)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
+                        .accessibilityIdentifier(AX.People.filterEmpty)
+                }
             }
             if content.isEmpty {
                 Section {
@@ -103,18 +144,19 @@ struct PeopleView: View {
                         .accessibilityIdentifier(AX.People.emptyState)
                 }
             }
-            if !content.voices.isEmpty {
+            if shown.showsPeople, !content.voices.isEmpty {
                 Section {
                     ForEach(Array(content.voices.enumerated()), id: \.element.id) { i, person in
                         voiceRow(person, index: i, data: data)
                             .modifier(PeopleRowStyle())
                     }
                 } header: {
-                    SectionHeading("Voices", trailing: content.voicesCount, style: .list, id: AX.People.voices)
+                    SectionHeading("People", trailing: PeopleFilter.peopleCount(content.voices.count), style: .list,
+                                   id: AX.People.voices)
                         .modifier(PeopleHeaderStyle())
                 }
             }
-            if !content.sharingWith.isEmpty {
+            if shown.showsSharingWith, !content.sharingWith.isEmpty {
                 Section {
                     ForEach(Array(content.sharingWith.enumerated()), id: \.element.id) { i, person in
                         sharingRow(person, index: i)
@@ -125,7 +167,7 @@ struct PeopleView: View {
                         .modifier(PeopleHeaderStyle())
                 }
             }
-            if !content.sharedWithYou.isEmpty {
+            if shown.showsSharedWithYou, !content.sharedWithYou.isEmpty {
                 Section {
                     ForEach(Array(content.sharedWithYou.enumerated()), id: \.element.id) { i, sender in
                         senderRow(sender, index: i)
@@ -153,7 +195,7 @@ struct PeopleView: View {
     @ViewBuilder private func unnamedSection(_ content: PeopleListModel.Content) -> some View {
         let settings = env.settings
         let expanded = !settings.peopleUnnamedCollapsed
-        let heading = content.unnamedHeading ?? ""
+        let heading = PeopleFilter.needsNameHeading(content.unnamedTotal)
         Section {
             Button {
                 settings.peopleUnnamedCollapsed.toggle()
@@ -208,8 +250,27 @@ struct PeopleView: View {
             }
         } footer: {
             if !env.settings.discardHintSeen {
-                ListFootnote(PeopleScreen.discardHint(platform: .current, ordinal: content.unnamed.first?.ordinal), id: AX.People.discardHint)
-                    .padding(.top, 6)
+                // The hint, with a ✕ that hides it for good (as the first discard does).
+                HStack(alignment: .top, spacing: 8) {
+                    ListFootnote(PeopleScreen.discardHint(platform: .current, ordinal: content.unnamed.first?.ordinal),
+                                 id: AX.People.discardHint)
+                    Button { env.settings.discardHintSeen = true } label: {
+                        // On the hint's first line and the headings' trailing edge, in a full touch target.
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(DS.Colour.secondary)
+                            .padding(.top, 4)
+                            .padding(.trailing, 4)
+                            .frame(width: DS.Space.hit, height: DS.Space.hit, alignment: .topTrailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Hide this tip")
+                    .accessibilityIdentifier(AX.People.discardHintDismiss)
+                }
+                .textCase(nil)
+                .padding(.top, 6)
+                .modifier(PeopleFooterStyle())
             }
         }
     }
@@ -221,14 +282,15 @@ struct PeopleView: View {
         let spoken = PeopleScreen.unnamedSpokenSubtitle(recordedAt: voice.recordedAt,
                                                         duration: voice.recordingDuration, now: now)
         return HStack(spacing: 12) {
+            unnamedPlayButton(voice, index: i)
             Button { router.showTranscript(voice.recordingID) } label: {
                 HStack(spacing: 12) {
-                    PersonDisc(initial: nil, slot: voice.slot, diameter: Self.disc)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(voice.title)
-                            .font(DS.Typo.listTitle.weight(.medium))
-                            .foregroundStyle(DS.Colour.ink)
-                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        // The dashed chip in the voice's colour ("Priya?", "Speaker 3"), as the transcript draws it.
+                        SpeakerChip(name: voice.suggestedName.flatMap { $0.isEmpty ? nil : $0 } ?? "Speaker \(voice.ordinal)",
+                                    slot: voice.slot,
+                                    style: (voice.suggestedName ?? "").isEmpty ? .unnamed : .suggested,
+                                    size: .compact)
                         Text(subtitle)
                             .font(DS.Typo.meta)
                             .foregroundStyle(DS.Colour.secondary)
@@ -274,6 +336,28 @@ struct PeopleView: View {
         }
     }
 
+    /// Plays (or pauses) a clip of the unnamed voice from its recording: the clip the Name sheet's Listen plays first.
+    /// Disabled while the recording's audio is not on this device.
+    private func unnamedPlayButton(_ voice: PeopleListModel.UnnamedVoice, index i: Int) -> some View {
+        let recording = recordings.first { $0.id == voice.recordingID }
+        let isPlaying = UnnamedVoiceClip.isPlaying(voice, env: env)
+        let canPlay = UnnamedVoiceClip.canPlay(recording, env: env)
+        return Button {
+            UnnamedVoiceClip.toggle(voice, recording: recording, env: env)
+        } label: {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(canPlay ? DS.Colour.accentText : DS.Colour.tertiary)
+                .frame(width: Self.disc, height: Self.disc)
+                .background { Circle().fill(canPlay ? DS.Colour.accentFill : DS.Colour.neutralFill) }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canPlay)
+        .accessibilityLabel(isPlaying ? "Pause this voice" : "Play this voice")
+        .accessibilityIdentifier(AX.People.unnamedRowPlay(i))
+    }
+
     private func discard(_ voice: PeopleListModel.UnnamedVoice) {
         do {
             let discarded = try env.store.discardSpeaker(recordingID: voice.recordingID, key: voice.key)
@@ -307,7 +391,7 @@ struct PeopleView: View {
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.neutralFill))
                         }
                         if sharesWith {
-                            Image(systemName: "person.2")
+                            Image(systemName: "square.and.arrow.up")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(DS.Colour.secondary)
                         }
@@ -318,12 +402,6 @@ struct PeopleView: View {
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !dynamicTypeSize.isAccessibilitySize {
-                    MiniBars(peaks: data.bars[person.id] ?? VoicesListModel.fallbackBars,
-                             color: SpeakerPalette.colour(slot: person.slot).text, barWidth: 2, spacing: 2,
-                             maxHeight: 18)
-                        .accessibilityHidden(true)
-                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DS.Colour.chevron)
@@ -433,6 +511,7 @@ struct PeopleView: View {
                 .accessibilityIdentifier(AX.People.speakerSettings)
         }
         .padding(.bottom, 24)
+        .modifier(PeopleFooterStyle())
     }
 }
 
@@ -454,7 +533,6 @@ private struct PeopleLibrary {
 
     let unnamed: [PeopleListModel.UnnamedVoice]
     let people: [PeopleListModel.Person]
-    let bars: [UUID: [Float]]
 
     init(env: AppEnvironment, profiles: [VoiceProfile], recordings: [Recording], spaceIDs: Set<UUID>) {
         let live = profiles.filter { !GoneModels.isGone($0) }
@@ -469,10 +547,6 @@ private struct PeopleLibrary {
             person.company = env.contacts?.card(for: profile)?.company
             return person
         }
-        let byRecording = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var bars: [UUID: [Float]] = [:]
-        for p in live { bars[p.id] = PeopleScreen.bars(for: p, recordingsByID: byRecording) }
-        self.bars = bars
     }
 }
 
@@ -484,7 +558,6 @@ private struct PeopleData {
     let spaceName: String?
     /// Voices someone the user shares with is linked to (the board's people glyph after "Sam").
     let linkedVoiceIDs: Set<UUID>
-    let bars: [UUID: [Float]]
 
     init(env: AppEnvironment, library: PeopleLibrary, spaces: [SpaceItem], showAllUnnamed: Bool) {
         let spaceID = Spaces.validSelection(env.settings.selectedSpaceID, in: spaces)
@@ -507,7 +580,6 @@ private struct PeopleData {
         content = PeopleListModel.content(unnamed: library.unnamed, people: library.people, spaceID: spaceID,
                                           showAllUnnamed: showAllUnnamed, sharingWith: sharing,
                                           sharedWithYou: senders)
-        bars = library.bars
     }
 }
 
@@ -532,6 +604,16 @@ private struct PeopleHeaderStyle: ViewModifier {
     }
 }
 
+/// A footnote under a card: on the headings' text edge (the footnote pads itself 4 pt, as a heading does), not the
+/// system's deeper footer inset, which put it 16 pt to the right of the headings.
+private struct PeopleFooterStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .textCase(nil)
+            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+    }
+}
+
 /// Inset grouped cards 10 pt apart on the iPhone; the Mac's plain inset list.
 private struct PeopleListStyle: ViewModifier {
     func body(content: Content) -> some View {
@@ -539,6 +621,9 @@ private struct PeopleListStyle: ViewModifier {
         content
             .listStyle(.insetGrouped)
             .listSectionSpacing(10)
+            // The first card sits as far under the filter (or the title) as the filter sits under the title, not
+            // under the grouped list's own 35 pt top margin.
+            .contentMargins(.top, 8, for: .scrollContent)
         #else
         content
             .listStyle(.inset)

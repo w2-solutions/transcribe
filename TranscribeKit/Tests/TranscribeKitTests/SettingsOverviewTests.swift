@@ -47,8 +47,8 @@ struct SettingsOverviewTests {
         let rows = SettingsOverview.rows(Self.boardInput(Self.iPhone()))
         #expect(rows.map(\.area) == [.device, .icloud, .sharing, .alwaysOn, .recording, .models, .summaries, .general,
                                      .about])
-        #expect(rows.map(\.title) == ["This iPhone", "iCloud", "Sharing", "Always-on listening", "Recording",
-                                      "Models", "Summaries", "General", "About"])
+        #expect(rows.map(\.title) == ["This iPhone", "iCloud", "Sharing", "Always-on", "Recording",
+                                      "Models", "Summaries & Models", "General", "About"])
         #expect(rows.map(\.state) == ["All audio is processed on this device.", "On · Up to date",
                                       "2 people · Receiving from Sam", "Listening", "Language and speakers",
                                       "Apple’s model on this iPhone", "On", "Appearance and copying", "Version 0.8.0"])
@@ -60,15 +60,15 @@ struct SettingsOverviewTests {
     @Test func theMacBoard() {
         let rows = SettingsOverview.rows(Self.boardInput(Self.mac()))
         #expect(rows.map(\.area) == [.device, .icloud, .sharing, .claude, .speechModels, .alwaysOn, .about])
-        #expect(rows.map(\.title) == ["This Mac", "iCloud", "Sharing", "AI apps", "Speech models",
-                                      "Always-on listening", "Version"])
+        #expect(rows.map(\.title) == ["This Mac", "iCloud", "Sharing", "AI app access", "Speech models",
+                                      "Always-on", "Version"])
         #expect(rows.map(\.state) == ["All audio is processed on this device.", "On · Up to date",
                                       "2 people · Receiving from Sam", "On · reads transcripts on this Mac, never audio",
                                       "Parakeet TDT v3 · Ready", "Listening · last 48 min", "0.8.0 (412)"])
         #expect(SettingsOverview.whereRows(rows).map(\.area) == [.device, .icloud, .sharing, .claude])
         #expect(SettingsOverview.listRows(rows).map(\.area) == [.speechModels, .alwaysOn, .about])
         // The sidebar's suffixes on the board.
-        #expect(rows.map(\.shortState) == [nil, "On", "2 people", "On", nil, "On", nil])
+        #expect(rows.map(\.shortState) == [nil, "On", "2 people", "On", nil, "On", "0.8.0"])
     }
 
     @Test func theCardsHeading() {
@@ -221,7 +221,8 @@ struct SettingsOverviewTests {
         let phone = Self.iPhone()
         let listening = Self.alwaysOn(phone, status: .listening, buffered: 48 * 60)
         #expect(listening?.state == "Listening" && listening?.shortState == "On" && listening?.isProblem == false)
-        #expect(listening?.title == "Always-on listening")
+        #expect(listening?.title == "Always-on")
+        #expect(SettingsOverview.alwaysOnTitle == "Always-on" && SettingsOverview.alwaysOnDetail == "Keeps the last hour")
         #expect(Self.alwaysOn(phone, status: .listening, keepGoing: true, kept: 600)?.state == "Keep going")
         #expect(Self.alwaysOn(phone, on: false, status: .off)?.state == "Off")
         #expect(Self.alwaysOn(phone, status: .off)?.state == "Off")
@@ -318,6 +319,21 @@ struct SettingsOverviewTests {
         #expect(Self.row(.recording, Self.mac()) == nil && Self.row(.general, Self.mac()) == nil)
     }
 
+    /// The glass build's inputs default to what an older caller meant, so its rows are unchanged.
+    @Test func theGlassBuildsInputsHaveQuietDefaults() {
+        let input = Self.mac()
+        #expect(input.askToRecordCalls && input.recordingSource == .microphone && input.macAudioExplained)
+        #expect(input.recordKey == nil && input.dictateKey == nil)
+        #expect(!input.pastingNeedsPermission && input.recordingsCount == 0)
+        var changed = input
+        changed.askToRecordCalls = false
+        changed.recordKey = "fn Z"
+        changed.recordingsCount = 18
+        #expect(SettingsOverview.rows(changed) == SettingsOverview.rows(input), "the rows read none of them")
+        #expect(SettingsOverview.aiAppsTitle == "AI app access")
+        #expect(SettingsOverview.aiAppsSubtitle == "Claude and other MCP apps")
+    }
+
     @Test func aboutAndTheUpdateBadge() {
         var phone = Self.iPhone()
         phone.availableUpdate = "0.8.1"
@@ -325,11 +341,14 @@ struct SettingsOverviewTests {
         #expect(phoneAbout?.title == "About" && phoneAbout?.state == "Version 0.8.0" && phoneAbout?.shortState == nil)
 
         var mac = Self.mac()
-        #expect(Self.row(.about, mac)?.state == "0.8.0 (412)" && Self.row(.about, mac)?.shortState == nil)
+        #expect(Self.row(.about, mac)?.state == "0.8.0 (412)" && Self.row(.about, mac)?.shortState == "0.8.0")
         mac.availableUpdate = "0.8.1"
         #expect(Self.row(.about, mac)?.shortState == "Update" && Self.row(.about, mac)?.isProblem == false)
         mac.availableUpdate = ""
+        #expect(Self.row(.about, mac)?.shortState == "0.8.0", "no update waiting: the version")
+        mac.appVersion = ""
         #expect(Self.row(.about, mac)?.shortState == nil)
+        mac.appVersion = "0.8.0"
         mac.build = ""
         #expect(Self.row(.about, mac)?.state == "0.8.0")
         #expect(SettingsOverview.versionWithBuild(Self.mac()) == "0.8.0 (412)")

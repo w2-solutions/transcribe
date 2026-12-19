@@ -13,9 +13,12 @@ struct SettingsRootView: View {
     }
 }
 
-/// The redesigned root (board S-iPhone-Settings): large title "Settings", the "Where your recordings are" card (This
-/// iPhone, iCloud, Sharing as steps), then one card of rows (Always-on listening, Recording, Summaries, General,
-/// About), each with its state from `SettingsOverview` and opening its page (`SettingsArea.page`).
+/// The root (board P-Set-Root, glass build of 2026-12-19): large title "Settings", the "Where your recordings are" card
+/// (This iPhone, iCloud, Sharing as steps), then the rows grouped by job (`SettingsPagesModel.phoneGroups`: "Record"
+/// with Recording and Always-on, "After recording" with Summaries & Models, "Your data" with iCloud and Sharing, "App"
+/// with General and About), each with its state from `SettingsOverview` and opening its page (`SettingsArea.page`).
+/// Models is a row inside Summaries & Models, no longer on the root. The iPhone has no Calls, Dictation or AI app
+/// access.
 struct SettingsHome: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -26,18 +29,28 @@ struct SettingsHome: View {
         let rows = SettingsPagesModel.shownRows(SettingsOverview.rows(input), hasSync: env.sync != nil,
                                                 hasSharing: env.sync?.sharing != nil || env.sharedWithMe != nil)
         let whereRows = SettingsOverview.whereRows(rows)
-        let listRows = SettingsOverview.listRows(rows)
+        // The steps keep their card and `AX.Settings.whereStep` ids. iCloud and Sharing are also rows under "Your
+        // data" (the board), with the same state and page and the id `AX.Settings.row(area)`.
+        let groups = SettingsPagesModel.phoneGroups(rows)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 whereCard(whereRows, platform: input.platform)
-                ListCard {
-                    ForEach(listRows) { row in
-                        Button { open(row.area) } label: {
-                            SettingsStateRow(systemImage: SettingsPagesModel.symbol(row.area, platform: input.platform),
-                                             title: row.title, state: row.state, isProblem: row.isProblem,
-                                             id: AX.Settings.row(row.area.rawValue))
+                    .padding(.bottom, 6)
+                ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                    // `.list` headings bring their own 4 pt inset: one more put these 8 pt in from the cards, where
+                    // every pushed Settings page's heading is 4 pt in.
+                    SectionHeading(group.heading, style: .list, id: AX.PhoneSettings.groupHeading(index))
+                        .padding(.top, 6)
+                    ListCard {
+                        ForEach(group.rows) { row in
+                            Button { open(row.area) } label: {
+                                SettingsStateRow(systemImage: SettingsPagesModel.symbol(row.area,
+                                                                                        platform: input.platform),
+                                                 title: row.title, state: row.state, isProblem: row.isProblem,
+                                                 id: AX.Settings.row(row.area.rawValue))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }

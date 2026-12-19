@@ -21,6 +21,12 @@ import TranscribeKit
 /// the send or stop disc inside it; a chat that can't run says why in ink, with a spinner while the model gets ready and
 /// "Open Settings" where `ChatPanelRules.offersOpenSettings` says so. Every id, label, value and behaviour of before is
 /// kept.
+///
+/// Glass build of 2026-12-19: `showsHeader: false` is the panel inside the transcript inspector's Chat tab (the tab is
+/// the title; New Chat is a small trailing button in a row of its own), and `live` makes it the chat over a running
+/// recording's live text (`MacRecordingPane`, `recording-in-place.md`; board M-Recording-Chat): its own title, the
+/// "Live · up to 12:01" line, the live intro and suggestions, and a footnote under the field. In both it draws no
+/// ground of its own, since it sits on the inspector's glass surface.
 struct ChatPanel: View {
     let chat: TranscriptChat
     /// The iPhone's Done (closes the sheet; the chat is kept). Nil on the Mac.
@@ -45,6 +51,11 @@ struct ChatPanel: View {
     /// Mac: goes up each time the person opens the panel (the pane header's Chat, ⌘J, ⋯); the field then takes the
     /// focus. Arriving at another recording with the panel already open leaves the focus where it is (0).
     var focusRequest = 0
+    /// False inside the inspector's Chat tab: no "Chat" title row; New Chat is a small trailing button.
+    var showsHeader = true
+    /// Set for the chat while recording: the live title, intro, suggestions and note, and `beforeSend` runs before
+    /// every question (the chat then reads the live text as it is now).
+    var live: LiveChatPanelInfo? = nil
 
     @Environment(AppEnvironment.self) private var env
     #if os(iOS)
@@ -68,7 +79,13 @@ struct ChatPanel: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
-            header
+            if live != nil {
+                liveHeader
+            } else if showsHeader {
+                header
+            } else {
+                tabRow
+            }
             switch chat.availability {
             case .available:
                 messages
@@ -88,7 +105,7 @@ struct ChatPanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .screenBackground()
+        .modifier(ChatPanelGround(isPlain: showsHeader && live == nil))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Chat.panel)
         // A new chat (New Chat, or an empty chat picking its model again) prepares too.
@@ -96,6 +113,8 @@ struct ChatPanel: View {
         // The explainer shows on the first chat this device ever opens, and stays for as long as this panel does.
         .onAppear {
             guard showsExplainer == nil else { return }
+            // The live chat has its own intro and never counts as the device's first chat.
+            guard live == nil else { showsExplainer = false; return }
             let store = ChatExplainerStore(settings: env.settings)
             showsExplainer = ChatExplainerStore.shows(seenBefore: store.seen)
             store.markSeen()
@@ -186,6 +205,57 @@ struct ChatPanel: View {
         #endif
     }
 
+    /// The inspector's Chat tab (`showsHeader: false`): the tab names the panel, so only New Chat shows, small, at the
+    /// trailing edge of a row of its own.
+    private var tabRow: some View {
+        HStack(spacing: 4) {
+            Spacer(minLength: 0)
+            #if os(iOS)
+            if let playbackURL {
+                ChatPlayPause(url: playbackURL)
+            }
+            #endif
+            newChatButton
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 2)
+    }
+
+    /// The chat while recording (board M-Recording-Chat): "Chat while recording" with New Chat and Close at the
+    /// right, then "Live · up to 12:01" with a green dot.
+    private var liveHeader: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(LiveChatCopy.title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(DS.Colour.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier(AX.LiveChat.title)
+                Spacer(minLength: 4)
+                newChatButton
+                #if os(macOS)
+                if let onClose {
+                    closeButton(onClose)
+                }
+                #endif
+            }
+            if let live {
+                StatusDotLabel(LiveChatCopy.live(upTo: live.coveredUpTo), tone: .on)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(LiveChatCopy.live(upTo: live.coveredUpTo))
+                    .accessibilityValue(LiveChatCopy.live(upTo: live.coveredUpTo))
+                    .staticTextOnMac()
+                    .accessibilityIdentifier(AX.LiveChat.live)
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+    }
+
     #if os(macOS)
     /// The Mac panel's ×: closes the side panel, keeping the chat (⌘J or the pane header's Chat brings it back).
     private func closeButton(_ action: @escaping () -> Void) -> some View {
@@ -241,7 +311,7 @@ struct ChatPanel: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if chat.messages.isEmpty {
-                    emptyState
+                    if live != nil { liveEmptyState } else { emptyState }
                 }
                 ForEach(Array(chat.messages.enumerated()), id: \.element.id) { i, message in
                     if message.role == .answer {
@@ -261,6 +331,14 @@ struct ChatPanel: View {
                         ChatMessageRow(index: i, message: message, content: AttributedString(message.text))
                             .equatable()
                     }
+                }
+                if live != nil, !chat.messages.isEmpty {
+                    // Under the answers: why no answer names a person yet.
+                    Text(LiveChatCopy.namesLater)
+                        .font(ChatStyle.note)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(AX.LiveChat.namesLater)
                 }
             }
             .padding(.horizontal, 16)
@@ -307,11 +385,56 @@ struct ChatPanel: View {
         .surfaceCard()
     }
 
+    /// A new chat over the live text (board M-Recording-Chat): the intro, that names come after Stop, and the three
+    /// live suggestions as pills; a suggestion asks itself, after the chat took the live text as it is now.
+    private var liveEmptyState: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(LiveChatCopy.intro)
+                .font(ChatStyle.status)
+                .foregroundStyle(DS.Colour.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(AX.LiveChat.intro)
+            Text(LiveChatCopy.namesLater)
+                .font(ChatStyle.note)
+                .foregroundStyle(DS.Colour.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(AX.LiveChat.namesLater)
+            ForEach(Array(LiveChatCopy.suggestions.enumerated()), id: \.offset) { i, suggestion in
+                Button {
+                    live?.beforeSend()
+                    chat.send(suggestion)
+                } label: {
+                    ChatPillLabel(title: suggestion)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(AX.Chat.suggestion(i))
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard()
+    }
+
     // MARK: Input
 
     /// The field as a white capsule with a hairline, the send disc (accent, white arrow) or the stop disc (ink, white
     /// square) inside it at the trailing end.
     private var inputBar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            inputField
+            if live != nil {
+                Text(LiveChatCopy.footnote)
+                    .font(.system(size: 11))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                    .accessibilityIdentifier(AX.LiveChat.footnote)
+            }
+        }
+    }
+
+    private var inputField: some View {
         HStack(alignment: .bottom, spacing: 6) {
             TextField(SummaryCopy.chatPrompt, text: $draft, selection: $draftSelection, axis: .vertical)
                 .lineLimit(1...5)
@@ -366,7 +489,7 @@ struct ChatPanel: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, live != nil ? 6 : 10)
     }
 
     private var canSend: Bool {
@@ -375,6 +498,8 @@ struct ChatPanel: View {
 
     private func send() {
         guard canSend else { return }
+        // The chat while recording first takes the live text as it is now.
+        live?.beforeSend()
         chat.send(draft)
         draft = ""
     }
@@ -454,6 +579,23 @@ struct ChatPanel: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// What makes a `ChatPanel` the chat while recording (`LiveChatSession`, `recording-in-place.md`).
+struct LiveChatPanelInfo {
+    /// How far the live text the chat reads goes, as the recording's clock writes it ("12:01").
+    var coveredUpTo: String
+    /// Runs before every question (`LiveChatSession.refreshBeforeSend`).
+    var beforeSend: () -> Void
+}
+
+/// The panel's ground: the app's plain ground as a sheet or a column of its own; none inside a glass inspector (the
+/// inspector's Chat tab, the chat while recording), whose surface it sits on.
+private struct ChatPanelGround: ViewModifier {
+    let isPlain: Bool
+    func body(content: Content) -> some View {
+        if isPlain { content.screenBackground() } else { content }
     }
 }
 

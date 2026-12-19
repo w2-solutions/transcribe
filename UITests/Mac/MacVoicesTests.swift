@@ -19,7 +19,7 @@ final class MacVoicesTests: FlowTestCase {
         app.peopleVoice(named: "Liam")
         app.peopleVoice(named: "Karan")
         app.waitFor(AX.People.macDetailEmpty)
-        XCTAssertTrue(app.text("2 voices", in: app.waitFor(AX.People.macList)).exists, "The Voices heading counts them")
+        XCTAssertTrue(app.text("2 people", in: app.waitFor(AX.People.macList)).exists, "The People heading counts them")
 
         // The header's People counts nothing.
         let people = app.waitFor(AX.MacHome.people)
@@ -27,7 +27,7 @@ final class MacVoicesTests: FlowTestCase {
         XCTAssertFalse(people.label.contains("waiting"), "People counts nothing: \(people.label)")
 
         // The unnamed voices are listed (the Mac never folds them) and the heading says how many.
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 2")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 2")
         app.waitFor(AX.People.unnamedRow(1))
         XCTAssertFalse(app.element(AX.People.unnamedRow(2)).exists)
         Wait.until(app.waitFor(AX.People.unnamedRowName(0)), "label == %@", "Name Karan?", timeout: 10, "the first waiting voice")
@@ -69,6 +69,8 @@ final class MacVoicesTests: FlowTestCase {
         app.peopleVoice(named: "Karan").click()
         app.waitFor(AX.Person.screen)
         Wait.label(app.waitFor(AX.Person.name), equals: "Karan")
+        // The samples, groups, Auto-label, Add a sample, Merge and Forget are inside Advanced (glass build of 2026-12-19).
+        app.openPersonAdvanced()
         app.waitFor(AX.Person.sample(0))
 
         app.peopleVoice(named: "Liam").click()
@@ -100,6 +102,8 @@ final class MacVoicesTests: FlowTestCase {
         let app = launchVoices()
         app.peopleVoice(named: "Karan").click()
         app.waitFor(AX.Person.screen)
+        // The samples, groups, Auto-label, Add a sample, Merge and Forget are inside Advanced (glass build of 2026-12-19).
+        app.openPersonAdvanced()
         app.scrollTo(AX.Person.merge).click()
 
         app.waitFor(AX.VoiceDetail.Merge.sheet)
@@ -117,6 +121,8 @@ final class MacVoicesTests: FlowTestCase {
         let app = launchVoices()
         app.peopleVoice(named: "Karan").click()
         app.waitFor(AX.Person.screen)
+        // The samples, groups, Auto-label, Add a sample, Merge and Forget are inside Advanced (glass build of 2026-12-19).
+        app.openPersonAdvanced()
         app.scrollTo(AX.Person.addSample).click()
         app.waitFor(AX.VoiceDetail.AddSample.sheet)
         app.waitFor(AX.VoiceDetail.AddSample.cancelButton).click()

@@ -27,7 +27,6 @@ public struct InlineAskBar: View {
 
     #if os(macOS)
     private static let gap: CGFloat = 6
-    private static let top: CGFloat = 7
     #else
     private static let gap: CGFloat = 8
     private static let top: CGFloat = 8
@@ -35,8 +34,10 @@ public struct InlineAskBar: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            #if os(iOS)
             Rectangle().fill(DS.Colour.divider).frame(height: 1)
                 .accessibilityHidden(true)
+            #endif
             HStack(spacing: Self.gap) {
                 Text(question)
                     .modifier(AskFont(size: Self.questionSize, weight: .semibold))
@@ -47,7 +48,14 @@ public struct InlineAskBar: View {
                 AskPill(title: noTitle, prominent: false, id: noID, action: onNo)
                 AskPill(title: yesTitle, prominent: true, id: yesID, action: onYes)
             }
+            #if os(macOS)
+            // Board Main: a soft accent bar of its own.
+            .padding(.leading, 10)
+            .padding([.vertical, .trailing], 5)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.accentFill))
+            #else
             .padding(.top, Self.top)
+            #endif
         }
         #if os(macOS)
         .padding(.top, 2)
@@ -91,8 +99,8 @@ private struct AskPill: View {
                 .frame(minHeight: Self.height)
                 .background {
                     #if os(macOS)
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(prominent ? DS.Colour.accent : DS.Colour.neutralFill)
+                    Capsule(style: .continuous)
+                        .fill(prominent ? DS.Colour.accent : DS.Colour.surface)
                     #else
                     Capsule(style: .continuous)
                         .fill(prominent ? DS.Colour.accent : DS.Colour.neutralFill)

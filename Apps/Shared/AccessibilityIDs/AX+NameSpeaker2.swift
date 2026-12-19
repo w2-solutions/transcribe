@@ -9,3 +9,12 @@ extension AX.NameSpeaker {
     static let discardToast = "nameSpeaker.discardToast"
     static let discardUndo = "nameSpeaker.discardUndo"
 }
+
+// Glass build of 2026-12-19 (`naming-coach.md`): the reordered sheet.
+extension AX.NameSpeaker {
+    /// iPhone: "More options" (value "Open" or "Closed"), which holds the saved people, From Contacts…, Remember this
+    /// voice, the scope control and Discard Voice.
+    static let moreOptions = "nameSpeaker.moreOptions"
+    /// iPhone, More options closed: a contact that matches the typed name, as a pill under the field (0 is the first).
+    static func contactSuggestion(_ i: Int) -> String { "nameSpeaker.contactSuggestion.\(i)" }
+}

@@ -24,6 +24,8 @@ paths:
 
 # Settings (redesign of 2026-12-16)
 
+The Mac window's layout was replaced by the glass build of 2026-12-19 (11 panes by job): see `settings-glass.md`.
+
 Settings opens on "Where your recordings are": one card that says where the user's recordings live (this device, iCloud, the people they share with, and on the Mac Claude), each with its state; then one row per area with its state. The Mac gets a window with a sidebar instead of tabs. Decided 2026-12-16 (Liam: "go with your recommendations"; the lead's `contracts.md`). Boards: S-iPhone-Settings, -Recording, -General, -Summaries, -iCloud, -Sharing, -AlwaysOn, -About, -Person; S-Mac-Overview, -Recording, -AlwaysOn, -Shortcuts, -Dictation, -Summaries, -General, -iCloud, -Sharing, -Claude, -About. Status: specified 2026-12-16; the state text and pane logic built 2026-12-16 (tranche 1.9, `SettingsOverview`, `SettingsPanes`, not compiled yet); the state row (1.10); the iPhone screens (2.10, below, not compiled yet); the Mac window (2.11) not built. The behaviour behind every control is unchanged and stays in its rule file (`sync.md`, `audio-sync.md`, `sharing-ui.md`, `always-on.md`, `model-providers-ui.md`, `shortcuts-dictation.md`, `dictation-words.md`, `claude-access.md`, `mac-updates.md`, `call-prompt.md`, `mac-audio.md`); this file is the layout, order and state wording. The person page for sharing is release 1 except its invitation controls (`contact-sharing.md`).
 
 ## Decisions

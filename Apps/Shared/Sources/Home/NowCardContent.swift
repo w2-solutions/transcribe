@@ -25,13 +25,24 @@ struct NowCardActions {
 /// The Now card drawn from a resolved `NowCard` (board A2-Now-states; `home-timeline.md` "The Now card"): the main
 /// state on its tone, then the notice under a divider, or the notice alone on a white card. Nothing when the card is
 /// empty. Holds no rules: the wording, the state and what each control does come from `NowCard` and `NowCardActions`.
+///
+/// Glass build of 2026-12-19 (board P-Home; `iphone-glass.md` "The Now card"):
+/// - iPhone: every state but a recording sits on a glass shell (`glassPanel`, the card's radius) with ink words, a
+///   ring for the listening mark and the light controls; a recording keeps its red card (red is for recording).
+/// - Mac: the card is read in the sidebar's pinned Now area, about 188 pt wide. Under `narrowWidth` its rows stack
+///   (the time over the heading, "Stop and save" and "Try Again" under their lines, the Save pills over two rows).
 struct NowCardContent: View {
     let card: NowCard
     var actions: NowCardActions = .none
+    /// The card's own width, measured (0 until laid out): the Mac's narrow layout follows it.
+    @State private var cardWidth: CGFloat = 0
+
+    /// Under this width the Mac's card stacks its rows (the sidebar's Now area).
+    static let narrowWidth: CGFloat = 220
 
     var body: some View {
         if !card.isEmpty {
-            NowCardShell(tone: tone) {
+            shell {
                 VStack(alignment: .leading, spacing: 12) {
                     if let main = card.main {
                         mainState(main)
@@ -42,19 +53,68 @@ struct NowCardContent: View {
                     }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.NowCard.card)
             .accessibilityValue(card.accessibilityValue ?? "")
         }
     }
 
-    private var tone: NowCardTone {
+    /// The card's surface: the kit's toned shell, or on the iPhone the glass shell for every state but a recording.
+    /// On glass the controls read the kit's default tone (`.white`: ink words, neutral pills), which is `tone` there.
+    @ViewBuilder private func shell<Inner: View>(@ViewBuilder _ inner: () -> Inner) -> some View {
+        if usesGlass {
+            inner()
+                .foregroundStyle(DS.Colour.ink)
+                .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 14))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassPanel(radius: DS.Radius.nowCard)
+                .contentShape(RoundedRectangle(cornerRadius: DS.Radius.nowCard, style: .continuous))
+        } else if isFlat {
+            // The sidebar's Now area is the surface already (boards Main, M-AlwaysOn): no card inside it.
+            inner()
+                .foregroundStyle(DS.Colour.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            NowCardShell(tone: stateTone) { inner() }
+        }
+    }
+
+    /// The tone the state has on the kit's plain shell.
+    private var stateTone: NowCardTone {
         switch card.main {
         case .recording?: .recording
         case .keepGoing?, .listening?: .ink
         case .alwaysOnPaused?: .grey
         case .settingUp?, .setupFailed?, .importing?, nil: .white
         }
+    }
+
+    /// iPhone: glass for everything but the red recording card. The Mac keeps the plain shell.
+    private var usesGlass: Bool {
+        #if os(iOS)
+        stateTone != .recording
+        #else
+        false
+        #endif
+    }
+
+    /// The tone the card's own text reads: the light one on glass.
+    private var tone: NowCardTone { usesGlass || isFlat ? .white : stateTone }
+
+    /// The Mac's sidebar, for every state but a recording (its red card stays).
+    private var isFlat: Bool { isNarrow && stateTone != .recording }
+
+    /// The listening and Keep going mark: a ring on glass (board P-Home), the prism bars on the ink card.
+    private var liveMark: NowCardMark.Style { usesGlass || isFlat ? .ring : .prism }
+
+    /// The Mac's card in the sidebar (never on the iPhone, whose card is the screen's width).
+    private var isNarrow: Bool {
+        #if os(macOS)
+        cardWidth < Self.narrowWidth   // 0 until measured: the sidebar is the Mac's only place for it
+        #else
+        false
+        #endif
     }
 
     private var label: String { card.accessibilityLabel ?? "" }
@@ -80,18 +140,29 @@ struct NowCardContent: View {
         case .settingUp:
             settingUpRows(main)
         case .setupFailed:
-            HStack(spacing: 12) {
+            let failedHeading = HStack(spacing: 12) {
                 Image(systemName: main.symbol ?? "exclamationmark.triangle")
                     .modifier(NowText(iPhone: 20, mac: 15, weight: .semibold, style: .title3))
                     .foregroundStyle(DS.Colour.warningText)
                     .accessibilityHidden(true)
                 NowCardHeading(card.title ?? "", detail: card.detail, titleColour: DS.Colour.warningText)
                     .accessibilityIdentifier(AX.NowCard.heading)
-                NowCardPillButton(main.actionTitle ?? NowCardCopy.tryAgain, id: AX.NowCard.tryAgain) {
-                    actions.perform(.tryAgain)
+            }
+            let tryAgain = NowCardPillButton(main.actionTitle ?? NowCardCopy.tryAgain, id: AX.NowCard.tryAgain) {
+                actions.perform(.tryAgain)
+            }
+            .fixedSize()
+            .accessibilityHint("Loads the speech models again")
+            if isNarrow {
+                VStack(alignment: .leading, spacing: 8) {
+                    failedHeading
+                    tryAgain
                 }
-                .fixedSize()
-                .accessibilityHint("Loads the speech models again")
+            } else {
+                HStack(spacing: 12) {
+                    failedHeading
+                    tryAgain
+                }
             }
         case .importing:
             HStack(spacing: 12) {
@@ -113,65 +184,130 @@ struct NowCardContent: View {
     /// chevron; the whole card opens the recording.
     private func recordingRow(_ main: NowCardState) -> some View {
         openButton(target: .recording) {
-            HStack(spacing: 12) {
-                NowCardMark(style: .white)
-                NowCardHeading(card.title ?? "", detail: card.detail)
-                    .accessibilityIdentifier(AX.NowCard.heading)
-                if let trailing = main.trailing {
-                    Text(trailing)
-                        .modifier(NowText(iPhone: 17, mac: 14, weight: .semibold, style: .headline))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.white)
-                        .fixedSize()
+            if isNarrow {
+                // The sidebar: the mark, the time and the chevron on one line, the two lines under them.
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        NowCardMark(style: .white)
+                        Spacer(minLength: 0)
+                        recordingTime(main)
+                        chevron(colour: Color.white)
+                    }
+                    NowCardHeading(card.title ?? "", detail: card.detail)
+                        .accessibilityIdentifier(AX.NowCard.heading)
                 }
-                chevron(colour: Color.white)
+            } else {
+                HStack(spacing: 12) {
+                    NowCardMark(style: .white)
+                    NowCardHeading(card.title ?? "", detail: card.detail)
+                        .accessibilityIdentifier(AX.NowCard.heading)
+                    recordingTime(main)
+                    chevron(colour: Color.white)
+                }
             }
         }
     }
 
+    /// "12:04" on the red card.
+    @ViewBuilder private func recordingTime(_ main: NowCardState) -> some View {
+        if let trailing = main.trailing {
+            Text(trailing)
+                .modifier(NowText(iPhone: 17, mac: 14, weight: .semibold, style: .headline))
+                .monospacedDigit()
+                .foregroundStyle(Color.white)
+                .fixedSize()
+        }
+    }
+
     /// Keep going: the mark and its two lines (a tap opens the panel), and "Stop and save".
-    private var keepGoingRow: some View {
-        HStack(spacing: 12) {
-            openButton(target: .alwaysOnPanel) {
-                HStack(spacing: 12) {
-                    NowCardMark(style: .prism)
-                    NowCardHeading(card.title ?? "", detail: card.detail)
-                        .accessibilityIdentifier(AX.NowCard.heading)
-                }
+    @ViewBuilder private var keepGoingRow: some View {
+        let open = openButton(target: .alwaysOnPanel) {
+            HStack(spacing: 12) {
+                NowCardMark(style: liveMark)
+                NowCardHeading(card.title ?? "", detail: card.detail)
+                    .accessibilityIdentifier(AX.NowCard.heading)
             }
-            NowCardPillButton(NowCardCopy.stopAndSave, prominent: true, id: AX.NowCard.stopAndSave) {
-                actions.perform(.stopAndSave)
+        }
+        let stop = NowCardPillButton(NowCardCopy.stopAndSave, prominent: true, id: AX.NowCard.stopAndSave) {
+            actions.perform(.stopAndSave)
+        }
+        .fixedSize()
+        .disabled(!card.savesEnabled)
+        .accessibilityHint("Saves what Keep going kept as a recording, and keeps listening")
+        if isNarrow {
+            VStack(alignment: .leading, spacing: 8) {
+                open
+                stop
             }
-            .fixedSize()
-            .disabled(!card.savesEnabled)
-            .accessibilityHint("Saves what Keep going kept as a recording, and keeps listening")
+        } else {
+            HStack(spacing: 12) {
+                open
+                stop
+            }
         }
     }
 
     /// Listening: the mark, its two lines and the options button; under them "Save the last" and the pills.
     private func listeningRows(_ main: NowCardState) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if isNarrow {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        NowCardMark(style: liveMark)
+                        Text(card.title ?? "")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DS.Colour.ink)
+                            .accessibilityLabel(label)
+                            .accessibilityIdentifier(AX.NowCard.heading)
+                        Spacer(minLength: 0)
+                        NowCardRoundButton(accessibilityLabel: NowCardCopy.options, id: AX.NowCard.options) {
+                            actions.perform(.options)
+                        }
+                        .accessibilityHint("Shows always-on listening")
+                    }
+                    if let detail = card.detail {
+                        Text(detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.Colour.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                    }
+                }
+            } else {
             HStack(spacing: 12) {
-                NowCardMark(style: .prism)
+                NowCardMark(style: liveMark)
                 heading
                 NowCardRoundButton(accessibilityLabel: NowCardCopy.options, id: AX.NowCard.options) {
                     actions.perform(.options)
                 }
                 .accessibilityHint("Shows always-on listening")
             }
+            }
             let saves = main.saves
             if !saves.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                if isNarrow {
+                    // The sidebar: "Save the last", then the pills over two rows (two, then the rest).
+                    VStack(alignment: .leading, spacing: 6) {
                         saveTheLast
-                        savePills(saves)
+                        HStack(spacing: 6) { savePills(Array(saves.prefix(2))) }
+                        if saves.count > 2 {
+                            HStack(spacing: 6) { savePills(Array(saves.dropFirst(2))) }
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        saveTheLast
-                        HStack(spacing: 8) { savePills(saves) }
+                    .disabled(!card.savesEnabled)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            saveTheLast
+                            savePills(saves)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            saveTheLast
+                            HStack(spacing: 8) { savePills(saves) }
+                        }
                     }
+                    .disabled(!card.savesEnabled)
                 }
-                .disabled(!card.savesEnabled)
             }
         }
     }
@@ -293,7 +429,7 @@ struct NowCardContent: View {
                             .foregroundStyle(DS.Colour.accentText)
                             .fixedSize()
                     }
-                    chevron(colour: tone.secondary)
+                    if !isNarrow { chevron(colour: tone.secondary) }
                 }
                 .frame(minHeight: Self.noticeHeight)
                 .contentShape(Rectangle())
@@ -375,7 +511,7 @@ struct NowCardContent: View {
 /// The card's leading mark (board A2-Now-states): the logo's six bars, each in its own colour on the ink cards, white on
 /// the red card, grey on the paused card. 34 × 28 (Mac 26 × 21). Decorative.
 struct NowCardMark: View {
-    enum Style { case prism, white, grey }
+    enum Style { case prism, white, grey, ring }
     let style: Style
 
     /// The logo's bar heights with the tallest at 26, in a 28 pt box (bars 3 wide, 2 apart): 6.1, 13.4, 26, 16.25,
@@ -390,14 +526,23 @@ struct NowCardMark: View {
 
     var body: some View {
         let s = Self.scale
-        HStack(alignment: .center, spacing: 2 * s) {
-            ForEach(Array(Self.heights.enumerated()), id: \.offset) { index, height in
-                RoundedRectangle(cornerRadius: 1.5 * s, style: .continuous)
-                    .fill(colour(index))
-                    .frame(width: 3 * s, height: height * s)
+        Group {
+            if style == .ring {
+                // The always-on ring (board P-Home; the menu bar icon's hollow ring): 22 pt, a 2.5 pt ink line.
+                Circle()
+                    .strokeBorder(DS.Colour.ink, lineWidth: 2.5 * s)
+                    .frame(width: 22 * s, height: 22 * s)
+            } else {
+                HStack(alignment: .center, spacing: 2 * s) {
+                    ForEach(Array(Self.heights.enumerated()), id: \.offset) { index, height in
+                        RoundedRectangle(cornerRadius: 1.5 * s, style: .continuous)
+                            .fill(colour(index))
+                            .frame(width: 3 * s, height: height * s)
+                    }
+                }
             }
         }
-        .frame(width: 34 * s, height: 28 * s)
+        .frame(width: (style == .ring ? 22 : 34) * s, height: 28 * s)
         .accessibilityHidden(true)
     }
 
@@ -408,7 +553,7 @@ struct NowCardMark: View {
             return Color(hex: bands[index % bands.count])
         case .white:
             return Color.white
-        case .grey:
+        case .grey, .ring:
             return DS.Colour.secondary
         }
     }

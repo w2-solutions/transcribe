@@ -12,6 +12,13 @@ import TranscribeKit
 /// Every change goes through the store calls the old Voice profile used (`VoiceDetailView`, deleted at the swap of
 /// 2026-12-16): nothing about matching
 /// changes. A voice's tags (V11) are never shown here (`people.md` decision 9); only its spaces.
+///
+/// Glass build of 2026-12-19 (boards P-Person, P-Person-Advanced and M-People's right pane; `iphone-glass.md` "A
+/// person"): under the header and the spaces, three tiles (recordings, talk time summed from the person's speakers'
+/// `totalSeconds`, last heard), the recordings ("Recent recordings"), "Said recently" (the newest stored sample quotes,
+/// each playing its clip), the contact and sharing cards, and last "Advanced: how Transcribe knows this voice", a
+/// disclosure closed by default (open by itself while the voice needs a new sample here) that holds auto-label, the
+/// samples, Merge and Forget exactly as they were.
 struct PersonView: View {
     let profileID: UUID
 
@@ -35,6 +42,8 @@ struct PersonView: View {
     @State private var labelEditor: GroupLabelEditor?
     /// iPhone: the expanded sample groups (`PersonSamples.items`; empty means the first only).
     @State private var expandedGroups: Set<String> = []
+    /// "Advanced" opened or closed by hand; nil follows the default (closed, open while a new sample is needed here).
+    @State private var advancedChosen: Bool?
     @State private var newSpaceShown = false
     @State private var newSpaceName = ""
     @State private var toastText: String?
@@ -55,6 +64,10 @@ struct PersonView: View {
     }
 
     private var platform: DevicePlatform { .current }
+
+    /// How far a small control's touch area reaches past its drawing, so it is the platform's least target
+    /// (`DS.Space.hit`: 44 pt on the iPhone, 32 on the Mac) without moving the layout, as the kit's small controls do.
+    private static func hitOutset(_ drawn: CGFloat) -> CGFloat { Swift.max(0, (DS.Space.hit - drawn) / 2) }
     private var localChannel: String { env.config.channel ?? CaptureChannel.current }
 
     var body: some View {
@@ -67,7 +80,12 @@ struct PersonView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        #if os(macOS)
+        // The pane's own white surface shows (`MacPeopleView`, `paneSurface`).
+        .scrollContentBackground(.hidden)
+        #else
         .screenBackground()
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Person.screen)
         .inlineNavigationTitle()
@@ -111,7 +129,7 @@ struct PersonView: View {
             Text("The new space holds this person. Their future recordings can be filed there.")
         }
         .onDisappear {
-            if let id = env.player.playingClipID, isSampleClip(id) { env.player.stop() }
+            if let id = env.player.playingClipID, isSampleClip(id) || isSaidClip(id) { env.player.stop() }
         }
         .onLibrarySave(env.store.context) { saves += 1 }
     }
@@ -143,6 +161,14 @@ struct PersonView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header(profile, contact: contact)
+                spacesBlock(profile)
+                if !page.appearances.isEmpty {
+                    tilesBlock(page)
+                }
+                appearsInBlock(page.appearances)
+                if !page.said.isEmpty {
+                    saidRecentlyBlock(page, slot: profile.colourSlot)
+                }
                 if let contact {
                     PersonContactCard(section: contact, canEditInContacts: ContactPresenter.canShow(env.contacts?.access),
                                       onEditInContacts: { editInContacts(profile) })
@@ -156,22 +182,23 @@ struct PersonView: View {
                 if let sharing {
                     PersonSharingCard(section: sharing) { sharingAction(sharing) }
                 }
-                spacesBlock(profile)
-                if contact != nil || sharing != nil {
-                    // A linked person's page groups the voice's own settings under "Voice" (SH-iPhone-Linked).
-                    SectionHeading(ContactCopy.voiceHeading,
-                                   trailing: ContactCopy.voiceSummary(samples: profile.sortedSamples.count,
-                                                                      recordings: page.appearances.count),
-                                   style: .list, id: AX.Person.voiceHeading)
-                        .padding(.bottom, -12)
+                // The voice's own settings (the "Voice" group of a linked person's page until the glass build).
+                advancedHeader(profile, page: page)
+                if isAdvancedOpen(profile) {
+                    autoLabelCard(profile)
+                    samplesBlock(profile, model: page.samples)
+                    actionsBlock(profile)
                 }
-                autoLabelCard(profile)
-                samplesBlock(profile, model: page.samples)
-                appearsInBlock(page.appearances)
-                actionsBlock(profile)
             }
+            // The Mac's pane: the board's inset on every side (M-People, M-Person), the same as an unnamed voice's
+            // pane (`MacUnnamedVoicePane`), so the header does not jump between the two. The header adds 4 at the top.
+            #if os(macOS)
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            #else
             .padding(.horizontal, DS.Space.screenInset)
             .padding(.top, 8)
+            #endif
             .padding(.bottom, 32)
             // The Mac's page fills its pane, whose width the user sets with the divider, as the transcript does.
             #if os(macOS)
@@ -395,7 +422,7 @@ struct PersonView: View {
                 .padding(.horizontal, 14)
                 .frame(minHeight: 30)
                 .background { Capsule().fill(DS.Colour.ink) }
-                .contentShape(Capsule())
+                .contentShape(Capsule().inset(by: -Self.hitOutset(30)))
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -429,7 +456,7 @@ struct PersonView: View {
                     Capsule().strokeBorder(DS.Colour.secondary.opacity(0.6),
                                            style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                 }
-                .contentShape(Capsule())
+                .contentShape(Capsule().inset(by: -Self.hitOutset(30)))
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -466,6 +493,171 @@ struct PersonView: View {
             errorText = PersonErrors.describe(error)
         }
     }
+
+    // MARK: Tiles and Said recently
+
+    /// "12 recordings", "3 h 40 min talk time", "Yesterday last heard" (boards P-Person and M-People).
+    private func tilesBlock(_ page: PersonPageData) -> some View {
+        let count = page.appearances.count
+        let lastHeard = page.appearances.first.map { PeopleScreen.day($0.createdAt, now: env.clock.now) } ?? ""
+        return HStack(alignment: .top, spacing: 8) {
+            tile("\(count)", caption: count == 1 ? "recording" : "recordings", name: "recordings")
+            tile(TimelineRow.duration(page.talkSeconds), caption: "talk time", name: "talkTime")
+            tile(lastHeard, caption: "last heard", name: "lastHeard")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Person.tiles)
+    }
+
+    private func tile(_ value: String, caption: String, name: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(DS.Typo.listBody.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(DS.Colour.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(caption)
+                .font(DS.Typo.meta)
+                .foregroundStyle(DS.Colour.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.Colour.neutralFill)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(value) \(caption)")
+        .accessibilityValue(value)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityIdentifier(AX.Person.tile(name))
+    }
+
+    /// The newest stored sample quotes, each with a play disc for its clip ("Site handover with Karan · 0:04").
+    private func saidRecentlyBlock(_ page: PersonPageData, slot: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionHeading("Said recently", style: .list, id: AX.Person.saidRecently)
+            ListCard {
+                ForEach(Array(page.said.enumerated()), id: \.element.id) { i, said in
+                    saidRow(said, index: i, slot: slot, state: page.samples.clipStates[said.id] ?? .noClip)
+                }
+            }
+        }
+    }
+
+    private func saidRow(_ said: PersonPageData.Said, index i: Int, slot: Int, state: SampleClipState) -> some View {
+        // Its own clip id, so the sample's row under Advanced does not show as playing too.
+        let clipID = "said." + said.id.uuidString
+        let isPlaying = env.player.playingClipID == clipID
+        let play = {
+            guard case .playable(let fileName, let range) = state else { return }
+            if isPlaying {
+                env.player.stop()
+            } else {
+                env.player.playClip(url: env.paths.audioURL(fileName: fileName), range: range, id: clipID)
+            }
+        }
+        return HStack(alignment: .center, spacing: 10) {
+            Button(action: play) {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(state.isPlayable ? DS.Colour.accentText : DS.Colour.tertiary)
+                    .frame(width: 26, height: 26)
+                    .background { Circle().fill(state.isPlayable ? DS.Colour.accentFill : DS.Colour.neutralFill) }
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle().inset(by: -Self.hitOutset(32)))
+            }
+            .buttonStyle(.plain)
+            .disabled(!state.isPlayable)
+            .accessibilityLabel(isPlaying ? "Pause" : "Play what they said")
+            .accessibilityIdentifier(AX.Person.saidRecentlyPlay(i))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\u{201C}\(said.quote)\u{201D}")
+                    .font(DS.Typo.listBody)
+                    .foregroundStyle(DS.Colour.ink)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let caption = said.caption {
+                    Text(caption)
+                        .font(DS.Typo.meta)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(AX.Person.saidRecentlyQuote(i))
+        }
+        .padding(.vertical, 6)
+        .frame(minHeight: rowHeight)
+    }
+
+    private func isSaidClip(_ id: String) -> Bool { id.hasPrefix("said.") }
+
+    // MARK: Advanced
+
+    /// Closed by default; open by itself while the voice needs a new sample on this device (its samples are then what
+    /// the page is about); a choice by hand holds while the page is up.
+    private func isAdvancedOpen(_ profile: VoiceProfile) -> Bool {
+        if let advancedChosen { return advancedChosen }
+        return PeopleListModel.person(profile, spaceIDs: [], localChannel: localChannel).needsResample
+    }
+
+    /// "Advanced: how Transcribe knows this voice" over "5 samples · 12 recordings": opens and closes the voice's
+    /// own settings below it.
+    private func advancedHeader(_ profile: VoiceProfile, page: PersonPageData) -> some View {
+        let open = isAdvancedOpen(profile)
+        let summary = ContactCopy.voiceSummary(samples: profile.sortedSamples.count,
+                                               recordings: page.appearances.count)
+        return Button { advancedChosen = !open } label: {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.advancedTitle)
+                        .font(DS.Typo.listBody.weight(.semibold))
+                        .foregroundStyle(DS.Colour.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(summary)
+                        .font(DS.Typo.meta)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DS.Colour.chevron)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .accessibilityHidden(true)
+            }
+            // A full-width block among the cards: their text edges and corner (`ListCard`: 12 / 12 on the Mac, 16 / 14
+            // on the iPhone), so its words and chevron line up with the rows above.
+            #if os(macOS)
+            .padding(.horizontal, 12)
+            #else
+            .padding(.leading, 16)
+            .padding(.trailing, 14)
+            #endif
+            .padding(.vertical, 10)
+            .frame(minHeight: rowHeight)
+            .background {
+                RoundedRectangle(cornerRadius: DS.Radius.list, style: .continuous).fill(DS.Colour.neutralFill)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(Self.advancedTitle). \(summary)")
+        .accessibilityValue(open ? "expanded" : "collapsed")
+        .accessibilityHint(open ? "Hides the voice samples, auto-label, merge and forget"
+                                : "Shows the voice samples, auto-label, merge and forget")
+        .accessibilityAddTraits([.isButton, .isHeader])
+        .accessibilityIdentifier(AX.Person.advanced)
+    }
+
+    private static let advancedTitle = "Advanced: how Transcribe knows this voice"
 
     // MARK: Auto-label
 
@@ -563,7 +755,7 @@ struct PersonView: View {
                     .foregroundStyle(DS.Colour.onInk)
                     .frame(width: 32, height: 32)
                     .background { Circle().fill(DS.Colour.ink) }
-                    .contentShape(Circle())
+                    .contentShape(Circle().inset(by: -Self.hitOutset(32)))
             }
             .buttonStyle(.plain)
             .opacity(canPlay ? 1 : 0)
@@ -667,7 +859,7 @@ struct PersonView: View {
                         Circle().fill(state.isPlayable ? SpeakerPalette.colour(slot: slot).dot : DS.Colour.neutralFill)
                     }
                     .frame(width: 32, height: 32)
-                    .contentShape(Circle())
+                    .contentShape(Circle().inset(by: -Self.hitOutset(32)))
             }
             .buttonStyle(.plain)
             .disabled(!state.isPlayable)
@@ -739,7 +931,7 @@ struct PersonView: View {
         let limit = PersonScreen.appearsInLimit(platform: platform)
         let shown = Array(appearances.prefix(limit))
         return VStack(alignment: .leading, spacing: 6) {
-            SectionHeading("Appears in", trailing: PersonScreen.recordingsText(appearances.count), style: .list)
+            SectionHeading("Recent recordings", trailing: PersonScreen.recordingsText(appearances.count), style: .list)
             ListCard {
                 if appearances.isEmpty {
                     Text(env.copy.notInAnyRecording)
@@ -1034,8 +1226,21 @@ struct PersonPageData {
         var audio: AudioKey?
     }
 
+    /// A stored sample's quote, for "Said recently".
+    struct Said: Identifiable {
+        /// The sample's id (its clip state is `samples.clipStates[id]`).
+        let id: UUID
+        let quote: String
+        /// "Site handover with Karan · 0:04": the source recording's title while it is here, and where the clip starts.
+        let caption: String?
+    }
+
     let samples: VoiceSampleGroupsView
     let appearances: [Recording]
+    /// How long the person spoke in the recordings they are named in: the sum of their speakers' `totalSeconds`.
+    let talkSeconds: Double
+    /// The two newest samples that kept a quote, newest first.
+    let said: [Said]
     /// A sample's audio is not on this device, so its state follows audio sync (the key reads `AudioKey`).
     let watchesAudio: Bool
 
@@ -1049,6 +1254,18 @@ struct PersonPageData {
                                               { id in byID[id].map(audio.state(of:)) }
                                           })
         appearances = PersonScreen.appearances(of: profile)
+        talkSeconds = profile.speakers.reduce(0) { sum, speaker in
+            speaker.recording == nil ? sum : sum + speaker.totalSeconds
+        }
+        said = profile.sortedSamples.reversed().compactMap { sample -> Said? in
+            guard let quote = sample.quote?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty
+            else { return nil }
+            var parts: [String] = []
+            if let id = sample.sourceRecordingID, let recording = byID[id] { parts.append(recording.displayTitle) }
+            if let start = sample.clipStart { parts.append(DisplayFormat.duration(start)) }
+            return Said(id: sample.id, quote: quote, caption: parts.isEmpty ? nil : parts.joined(separator: " · "))
+        }
+        .prefix(2).map { $0 }
         watchesAudio = samples.clipStates.values.contains { state in
             switch state {
             case .audioElsewhere, .audioDownloading, .audioInICloud: true

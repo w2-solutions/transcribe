@@ -123,6 +123,23 @@ public enum SettingsOverview {
         /// The version of an update waiting to be installed ("0.8.1"; `UpdateReminder.version`); nil when none.
         public var availableUpdate: String?
 
+        // The glass build of 2026-12-19 (the Mac Overview's "What Transcribe can do", the first-launch pane and the
+        // sidebar's new suffixes). The defaults keep every older caller as it was.
+        /// "Ask to record calls" (`AppSettings.askToRecordCalls`; Mac).
+        public var askToRecordCalls = true
+        /// What a new recording captures (`AppSettings.recordingSource`; Mac).
+        public var recordingSource: CaptureSources = .microphone
+        /// The "Start or stop a recording" shortcut as shown ("fn Z"; `KeyCombo.display`); nil while it is Off.
+        public var recordKey: String?
+        /// The "Dictate (hold to talk)" shortcut as shown ("fn X"); nil while it is Off.
+        public var dictateKey: String?
+        /// Dictation cannot paste yet: macOS has not been asked, or said no (the guided "Turn on pasting" setup).
+        public var pastingNeedsPermission = false
+        /// The user's own recordings in the library.
+        public var recordingsCount = 0
+        /// The Mac audio explainer has been answered (`AppSettings.macAudioExplained`).
+        public var macAudioExplained = true
+
         public init(platform: DevicePlatform, appVersion: String, build: String = "") {
             self.platform = platform; self.appVersion = appVersion; self.build = build
         }
@@ -158,17 +175,25 @@ public enum SettingsOverview {
     public static let updateBadge = "Update"
 
     public static let on = "On"
-    /// The Mac's MCP access (Settings → AI apps, 2026-12-18 at Liam's request: any MCP app, not only Claude).
-    public static let aiAppsTitle = "AI apps"
+    /// The Mac's MCP access (Settings → AI app access; "AI apps" from 2026-12-18, when Liam asked for it to cover any
+    /// MCP app, until the glass build of 2026-12-19 named the pane for what it grants).
+    public static let aiAppsTitle = "AI app access"
+    /// Under the title, and the off state of its capability row.
+    public static let aiAppsSubtitle = "Claude and other MCP apps"
+    /// The always-on row and pane (the noun; the switch itself stays `AlwaysOnCopy.settingsToggle`).
+    public static let alwaysOnTitle = "Always-on"
+    /// What always-on is, in three words (the iPhone root's row, the capability row).
+    public static let alwaysOnDetail = "Keeps the last hour"
     public static let off = "Off"
 
     // MARK: Rows
 
     /// The rows for `input`, in display order. Pure.
     ///
-    /// iPhone: This iPhone, iCloud, Sharing (the card), then Always-on listening, Recording, Models, Summaries, General
-    /// and About. Mac: This Mac, iCloud, Sharing, AI apps (the card), then Speech models, Always-on listening and Version
-    /// (Overview's second card; About carries the sidebar's "Update").
+    /// iPhone: This iPhone, iCloud, Sharing (the card), then Always-on, Recording, Models, Summaries & Models, General
+    /// and About (the root groups them with `SettingsPagesModel.phoneGroups`, which leaves Models out). Mac: This Mac,
+    /// iCloud, Sharing, AI app access (the card), then Speech models, Always-on and Version (Overview's last card;
+    /// About carries the sidebar's version, or "Update").
     public static func rows(_ input: Input) -> [SettingsOverviewRow] {
         var rows = [device(input), icloud(input), sharing(input)]
         if input.isMac {
@@ -309,7 +334,7 @@ public enum SettingsOverview {
     /// the user to open Transcribe. The sidebar says "On" while it runs or is paused, else "Off".
     static func alwaysOn(_ input: Input) -> SettingsOverviewRow {
         func row(_ state: String, short: String, problem: Bool = false) -> SettingsOverviewRow {
-            SettingsOverviewRow(area: .alwaysOn, title: AlwaysOnCopy.settingsToggle, state: state, shortState: short,
+            SettingsOverviewRow(area: .alwaysOn, title: alwaysOnTitle, state: state, shortState: short,
                                 isProblem: problem)
         }
         let status = input.alwaysOnStatus
@@ -345,15 +370,20 @@ public enum SettingsOverview {
         SettingsOverviewRow(area: .summaries, title: SummaryCopy.settingsTitle, state: input.autoSummaries ? on : off)
     }
 
-    /// iPhone: "About" / "Version 0.8.0". Mac: "Version" / "0.8.0 (412)", with "Update" in the sidebar while an
-    /// update waits.
+    /// iPhone: "About" / "Version 0.8.0". Mac: "Version" / "0.8.0 (412)"; the sidebar says the version ("0.8.0"), or
+    /// "Update" while an update waits.
     static func about(_ input: Input) -> SettingsOverviewRow {
         if input.isMac {
             let update = input.availableUpdate.flatMap { $0.isEmpty ? nil : $0 }
             return SettingsOverviewRow(area: .about, title: "Version", state: versionWithBuild(input),
-                                       shortState: update == nil ? nil : updateBadge)
+                                       shortState: update == nil ? shortVersion(input) : updateBadge)
         }
         return SettingsOverviewRow(area: .about, title: "About", state: "Version \(input.appVersion)")
+    }
+
+    /// The Mac sidebar's About suffix with no update waiting: the version, or none when it is not known.
+    static func shortVersion(_ input: Input) -> String? {
+        input.appVersion.isEmpty ? nil : input.appVersion
     }
 
     /// "0.8.0 (412)", or "0.8.0" without a build. About's own line is "Version " + this.

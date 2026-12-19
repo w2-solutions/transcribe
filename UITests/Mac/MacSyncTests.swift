@@ -150,6 +150,7 @@ final class MacSyncTests: FlowTestCase {
 
         // Karan's samples come from the iPhone's recordings, whose audio is here now.
         app.portBOpenPerson(named: "Karan")
+        app.openPersonAdvanced()
         let sample = app.scrollTo(AX.Person.sample(0))
         Wait.label(sample, contains: "Play sample: ", timeout: 15)
         sample.click()

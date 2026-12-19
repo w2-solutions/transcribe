@@ -122,7 +122,7 @@ struct AudioBannerContent: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .glassPanel(radius: 22)
         .accessibilityElement(children: .contain)
     }
 }

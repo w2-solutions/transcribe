@@ -25,11 +25,13 @@ public struct SectionHeading<Accessory: View>: View {
 
     public var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(title)
+            Text(style == .caps ? title.uppercased() : title)
+                .tracking(style == .caps ? 0.5 : 0)
                 .modifier(HeadingFont(style: style, trailing: false))
                 .foregroundStyle(style == .timeline ? DS.Colour.ink : DS.Colour.secondary)
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel(title)
                 .accessibilityValue(title)
                 .modifier(OptionalAccessibilityID(id: id))
             Spacer(minLength: 8)
@@ -42,7 +44,7 @@ public struct SectionHeading<Accessory: View>: View {
             }
             accessory
         }
-        .padding(.horizontal, style == .timeline ? 2 : 4)
+        .padding(.horizontal, style == .timeline ? 2 : style == .caps ? 0 : 4)
         .padding(.top, style == .list ? 8 : 0)
     }
 }
@@ -64,21 +66,24 @@ private struct HeadingFont: ViewModifier {
         case (.timeline, false): content.font(.system(size: 15, weight: .bold))
         case (.timeline, true): content.font(.system(size: 12))
         case (.list, false): content.font(.system(size: 12, weight: .semibold))
-        case (.list, true): content.font(.system(size: 11))
+        case (.list, true), (.caps, true): content.font(.system(size: 11))
+        case (.caps, false): content.font(.system(size: 11, weight: .semibold))
         }
         #else
         switch (style, trailing) {
         case (.timeline, false): content.scaledFont(size: 20, weight: .bold, relativeTo: .title3)
         case (.timeline, true): content.scaledFont(size: 13, relativeTo: .footnote)
         case (.list, false): content.scaledFont(size: 13, weight: .semibold, relativeTo: .footnote)
-        case (.list, true): content.scaledFont(size: 12, relativeTo: .caption)
+        case (.list, true), (.caps, true): content.scaledFont(size: 12, relativeTo: .caption)
+        case (.caps, false): content.scaledFont(size: 12, weight: .semibold, relativeTo: .caption)
         }
         #endif
     }
 }
 
 /// `SectionHeading.Style`: the timeline's big headings, or a grouped list's small ones.
-public enum SectionHeadingStyle: Sendable, Equatable { case timeline, list }
+/// `caps`: the glass boards' 11 pt capitals (the Mac timeline's day headings); VoiceOver reads the title as written.
+public enum SectionHeadingStyle: Sendable, Equatable { case timeline, list, caps }
 
 #Preview("Section headings") {
     VStack(alignment: .leading, spacing: 14) {

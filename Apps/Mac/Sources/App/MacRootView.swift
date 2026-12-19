@@ -64,7 +64,7 @@ struct MacRootView: View {
         .sheet(item: $router.sheet) { sheet in
             switch sheet {
             case .nameSpeaker(let ctx):
-                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 440, minHeight: 560)
+                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 440, minHeight: 540)
             }
         }
         // Outside the sheet, so the Undo toast outlives the Name sheet's close (`people.md`, tranche 2.5).
@@ -336,6 +336,7 @@ struct MacRootView: View {
         if let copyKey, let copy = shared.copy(key: copyKey) {
             selection.sidebar = .sharedFrom(copy.ownerKey)
             selection.sharedCopy = copyKey
+            selection.showsLiveRecording = false
             shared.markSeen(key: copyKey)
         } else if let owner = ownerKey ?? sections.first?.ownerKey, sections.contains(where: { $0.ownerKey == owner }) {
             selection.sidebar = .sharedFrom(owner)

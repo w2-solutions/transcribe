@@ -14,7 +14,8 @@ final class MacTranscriptTests: FlowTestCase {
         return app
     }
 
-    /// Clicking a turn's text plays from that turn; clicking it again while it plays pauses; another turn moves there.
+    /// Clicking a turn's time plays from that turn; clicking it again while it plays pauses; another turn moves there.
+    /// (Glass build: the words are selectable, so one click on them selects nothing and plays nothing.)
     @MainActor func testClickingATurnPlaysFromItAndClickingAgainPauses() {
         let app = launchB()
         let play = app.waitFor(AX.Player.playButton)
@@ -24,17 +25,20 @@ final class MacTranscriptTests: FlowTestCase {
         let turn2 = app.waitFor(AX.Transcript.turnText(2))
         XCTAssertTrue(turn2.label.hasPrefix("Liam, "), "A turn's text names its speaker for VoiceOver: \(turn2.label)")
         turn2.click()
+        Wait.label(play, equals: "Play")
+        let time2 = app.waitFor(AX.Transcript.turnTimestamp(2))
+        time2.click()
         Wait.label(play, equals: "Pause", timeout: 5)
         Wait.until(scrubber, "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
                    "Clicking turn 2 should play from 0:14 or later")
         Wait.value(turn2, equals: "Now playing", timeout: 5)
 
         // Turn 2 runs to 0:19.7: a second click while it plays pauses.
-        turn2.click()
+        time2.click()
         Wait.label(play, equals: "Play", timeout: 5)
 
         // Turn 0 plays from the start.
-        app.element(AX.Transcript.turnText(0)).click()
+        app.element(AX.Transcript.turnTimestamp(0)).click()
         Wait.label(play, equals: "Pause", timeout: 5)
         Wait.until(scrubber, "value MATCHES %@", "0:0[0-6] of 0:24", timeout: 5, "Clicking turn 0 should play from the start")
         play.click()
@@ -46,7 +50,7 @@ final class MacTranscriptTests: FlowTestCase {
     @MainActor func testSpacePlaysAndPausesAfterClickingATurn() {
         let app = launchB()
         let play = app.waitFor(AX.Player.playButton)
-        app.waitFor(AX.Transcript.turnText(1)).click()
+        app.waitFor(AX.Transcript.turnTimestamp(1)).click()
         Wait.label(play, equals: "Pause", timeout: 5)
         app.typeKey(" ", modifierFlags: [])
         Wait.label(play, equals: "Play", timeout: 5)
@@ -64,6 +68,31 @@ final class MacTranscriptTests: FlowTestCase {
         XCTAssertEqual(play.label, "Play", "A space typed into Find does not play")
         app.waitFor(AX.Transcript.searchClose).click()
         app.waitForGone(AX.Transcript.searchField)
+    }
+
+    /// A double-click on a turn's words plays from it; a drag over them selects, and ⌘C copies just those words
+    /// without playing (glass build, decision 3: both on the same text).
+    @MainActor func testDoubleClickPlaysAndADragSelects() {
+        let app = launchB()
+        let play = app.waitFor(AX.Player.playButton)
+        let words = app.waitFor(AX.Transcript.turnText(2))
+        let pasteboard = NSPasteboard.general
+        let kept = pasteboard.string(forType: .string)
+        defer { pasteboard.clearContents(); if let kept { pasteboard.setString(kept, forType: .string) } }
+
+        pasteboard.clearContents()
+        let start = words.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: words.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)))
+        app.shortcut("c")
+        let copied = pasteboard.string(forType: .string) ?? ""
+        XCTAssertFalse(copied.isEmpty, "A drag selects words and ⌘C copies them")
+        XCTAssertTrue(words.label.contains(copied), "Only words of this turn: \(copied)")
+        XCTAssertEqual(play.label, "Play", "Selecting does not play")
+
+        words.doubleClick()
+        Wait.label(play, equals: "Pause", timeout: 5)
+        Wait.until(app.element(AX.Transcript.playerPosition), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
+                   "A double-click on turn 2 plays from 0:14 or later")
     }
 
     /// The timestamp is still a button of its own: it seeks to its turn.
@@ -100,8 +129,7 @@ final class MacTranscriptTests: FlowTestCase {
     @MainActor func testBackToNowAfterScrollingAway() {
         let app = UITestApp.launch(seed: "library", route: "transcript:2", extraEnvironment: ["TRANSCRIBE_STRETCH": "10"])
         app.waitFor(AX.Transcript.screen, timeout: 20)
-        let first = app.waitFor(AX.Transcript.turnText(0))
-        first.click()
+        app.waitFor(AX.Transcript.turnTimestamp(0)).click()
         Wait.label(app.waitFor(AX.Player.playButton), equals: "Pause", timeout: 5)
         XCTAssertFalse(app.element(AX.Transcript.backToNow).exists, "Following: no Back to now")
 

@@ -74,18 +74,20 @@ final class MacCallPromptTests: XCTestCase {
     @MainActor func testTurningTheSettingOffHidesThePrompt() {
         let app = launch("com.apple.FaceTime")
         app.waitFor(AX.CallPrompt.panel)
-        app.portBOpenSettings(.recording)
+        // "Ask to record calls" is in Settings → Calls since the glass build of 2026-12-19 (it was in Recording).
+        app.portBOpenSettings(.calls)
         app.scrollTo(AX.CallPrompt.setting).click()
         app.waitForGone(AX.CallPrompt.panel, timeout: 5)
     }
 
     @MainActor func testNoPromptWhileRecordingNorForThatCallAfter() {
         let app = launch("com.apple.FaceTime,after:8")
+        // ⌘N records in the main window's detail pane (glass build of 2026-12-19).
         app.shortcut("n")
-        app.waitFor(AX.Mac.recordingWindow)
+        app.waitForRecordingPane()
         XCTAssertFalse(app.element(AX.CallPrompt.panel).waitForExistence(timeout: 12), "no prompt while recording")
         app.element(AX.Recording.stopButton).click()
-        app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
+        app.waitForGone(AX.Recording.screen, timeout: 15)
         XCTAssertFalse(app.element(AX.CallPrompt.panel).waitForExistence(timeout: 4),
                        "a call that began while recording is not asked about after")
     }

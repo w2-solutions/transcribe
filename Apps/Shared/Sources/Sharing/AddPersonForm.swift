@@ -29,7 +29,7 @@ struct AddPersonForm: View {
     private var isValid: Bool { problem == nil }
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField(SharingCopy.theirName, text: $name)
@@ -63,19 +63,13 @@ struct AddPersonForm: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(SharingCopy.addPersonTitle)
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(SharingCopy.cancel) { dismiss() }
-                        .accessibilityIdentifier(AX.Sharing.AddPerson.cancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(SharingCopy.create, action: create)
-                        .disabled(!isValid)
-                        .accessibilityIdentifier(AX.Sharing.AddPerson.create)
-                }
-            }
+            // The sheets' shared title and buttons (`sheetChrome`, with the Spaces sheets).
+            .sheetChrome(title: SharingCopy.addPersonTitle,
+                         cancel: SheetChromeAction(title: SharingCopy.cancel, id: AX.Sharing.AddPerson.cancel) {
+                             dismiss()
+                         },
+                         confirm: SheetChromeAction(title: SharingCopy.create, id: AX.Sharing.AddPerson.create,
+                                                    isEnabled: isValid) { create() })
             .macSheetIdentifier(AX.Sharing.AddPerson.sheet)
         }
         .accessibilityIdentifier(AX.Sharing.AddPerson.sheet)

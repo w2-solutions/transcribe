@@ -15,6 +15,12 @@ private let namingLog = Logger(subsystem: "ai.w2solutions.transcribe", category:
 /// Presenters key it by its context (`.id(ctx.id)`): the model is built once, so when a follow-up replaces the context
 /// in place (the Mac keeps the sheet and its state) it must start again for the next speaker.
 ///
+/// Glass build of 2026-12-19 (`naming-coach.md`; boards P-Name, P-Name-More, M-NameSheet): on the iPhone the sheet is
+/// the clips, the name with suggestion pills, Save, then Not now and "More options", which holds the saved people,
+/// From Contacts…, Remember this voice, the scope control and Discard Voice. It is closed at first unless its state
+/// matters (a suggestion being asked about, "Who said this?", a voice heard on both streams). On the Mac everything is
+/// always shown. A save that names someone shows the payoff toast (`showNamingPayoff`) and ends the naming prompt.
+///
 /// Discard Voice (a whole voice with no name) discards, then moves on like Not now: the walk's next speaker, else the
 /// sheet closes. The Undo toast is the caller's: `onDiscard` when given, else `showDiscardUndo` from a
 /// `discardUndoHost()` above the presenter (`DiscardUndoToast.swift`).
@@ -25,6 +31,8 @@ struct NameSpeakerSheet: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @Environment(\.showDiscardUndo) private var showDiscardUndo
+    /// The short sheet while "More options" is closed, the taller one once it opens (the user can still drag).
+    @State private var detent: PresentationDetent = .custom(NameSheetCompactDetent.self)
 
     init(context: NameSpeakerContext, onDiscard: ((DiscardUndo) -> Void)? = nil) {
         self.context = context
@@ -36,8 +44,15 @@ struct NameSpeakerSheet: View {
                         onDiscarded: { undo in
                             report(undo)
                             advance()
+                        },
+                        onMoreChanged: { open in
+                            let wanted: PresentationDetent = open ? .custom(NameSheetDetent.self)
+                                                                  : .custom(NameSheetCompactDetent.self)
+                            // Never pull a sheet the user dragged to full height back down.
+                            if detent != .large, detent != wanted { detent = wanted }
                         })
-            .presentationDetents([.custom(NameSheetDetent.self), .large])
+            .presentationDetents([.custom(NameSheetCompactDetent.self), .custom(NameSheetDetent.self), .large],
+                                 selection: $detent)
             .presentationDragIndicator(.visible)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.NameSpeaker.sheet)
@@ -79,7 +94,8 @@ struct NameSpeakerInline: View {
                         onDiscarded: { undo in
                             if let onDiscard { onDiscard(undo) } else { showDiscardUndo?(undo) }
                             onFinish()
-                        })
+                        },
+                        onMoreChanged: { _ in })
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.NameSpeaker.sheet)
     }
@@ -102,6 +118,8 @@ private struct NameSpeakerHost: View {
     let onClose: () -> Void
     let onDone: () -> Void
     let onDiscarded: (DiscardUndo) -> Void
+    /// "More options" opened or closed (also once at the start, when it begins open): the sheet sizes itself to it.
+    let onMoreChanged: (Bool) -> Void
     @Environment(AppEnvironment.self) private var env
     @State private var model: NameSpeakerModel?
     @State private var savedVoices: [NameSpeakerModel.ProfileOption] = []
@@ -112,7 +130,7 @@ private struct NameSpeakerHost: View {
                 NameSpeakerForm(model: model, savedVoices: savedVoices, audioURL: hasLocalAudio ? audioURL : nil,
                                 audioLine: hasLocalAudio ? nil : audioLine, offersDiscard: offersDiscard(model),
                                 showsClose: showsClose, onClose: onClose, onSaved: onDone, onNotNow: onDone,
-                                onDiscarded: onDiscarded)
+                                onDiscarded: onDiscarded, onMoreChanged: onMoreChanged)
             } else {
                 Color.clear
             }
@@ -176,6 +194,8 @@ private enum NameSheetMetrics {
     static let primaryHeight: CGFloat = 32
     static let linkHeight: CGFloat = 28
     static let bodyText: CGFloat = 13
+    /// The Mac's headings, labels and notes start on the cards' own edge (M-NameSheet).
+    static let labelInset: CGFloat = 0
     #else
     static let titleSize: CGFloat = 24
     static let closeDisc: CGFloat = 32
@@ -190,6 +210,8 @@ private enum NameSheetMetrics {
     static let primaryHeight: CGFloat = 52
     static let linkHeight: CGFloat = 44
     static let bodyText: CGFloat = 15
+    /// The iPhone's headings, labels and notes sit a little inside the cards' rounded edge (P-Name).
+    static let labelInset: CGFloat = 4
     #endif
     /// The chips' touch height (44 on the iPhone, where the drawing is 40; the Mac's pointer needs no more).
     static var chipHit: CGFloat { max(chipHeight, DS.Space.hit) }
@@ -207,8 +229,12 @@ private struct NameSpeakerForm: View {
     let onSaved: () -> Void
     let onNotNow: () -> Void
     let onDiscarded: (DiscardUndo) -> Void
+    let onMoreChanged: (Bool) -> Void
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.showNamingPayoff) private var showNamingPayoff
     @FocusState private var nameFocused: Bool
+    /// "More options" (iPhone): nil until the user opens or closes it; `moreDefault` decides before that.
+    @State private var moreChoice: Bool?
     @State private var error: String?
     @State private var discardError: String?
     /// Release 2 (iPhone): "From Contacts…" (`contact-sharing.md`). The contact picked, and the name it put in the field;
@@ -222,63 +248,114 @@ private struct NameSpeakerForm: View {
 
     private typealias M = NameSheetMetrics
 
+    /// Whether "More options" starts open. The Mac always shows everything. The iPhone opens it when what it holds
+    /// matters before Save: a suggestion being asked about (its saved person is the answer), "Who said this?" (the
+    /// other speakers and the scope control are the point) and a voice heard on both streams (its note is there).
+    private var moreDefault: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return model.subject.label == .suggested || model.mode != .name || model.notLearnedNote != nil
+        #endif
+    }
+
+    private var moreOpen: Bool { moreChoice ?? moreDefault }
+
     var body: some View {
+        platformBody
+            .task {
+                // Focus once the sheet has settled, and only when the field is empty: a suggested voice comes
+                // prefilled, and a keyboard would cover the saved people it is shown beside.
+                try? await Task.sleep(for: .milliseconds(350))
+                if model.name.isEmpty, !leftTheField, contactRequest == nil { nameFocused = true }
+            }
+            .onAppear { if moreOpen { onMoreChanged(true) } }
+            // On the form, not the name field's row: the list is presented by a view that stays put while the field's
+            // row animates its focus ring.
+            .contactPicker($contactRequest) { card in contactPicked(card) }
+    }
+
+    /// The Mac keeps its buttons in a bar under the form (M-NameSheet); the iPhone's are in the form, under the name
+    /// (P-Name).
+    @ViewBuilder private var platformBody: some View {
+        #if os(macOS)
+        formScroll.safeAreaBar(edge: .bottom) { buttons }
+        #else
+        formScroll
+        #endif
+    }
+
+    private var formScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                header.padding(.horizontal, 4)
+                header.padding(.horizontal, M.labelInset)
                 if let prompt = model.askPrompt {
                     // The suggested voice was learned on another device (§7): say why this is only a question.
                     Text(prompt)
                         .scaledFont(size: 14, relativeTo: .subheadline)
                         .foregroundStyle(DS.Colour.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, M.labelInset)
                         .accessibilityIdentifier(AX.NameSpeaker.askPrompt)
                 }
                 if !model.clips.isEmpty {
                     listen
                 }
                 nameSection
-                savedVoicesSection
-                if model.showsScope {
-                    scope.padding(.top, 6)
+                #if os(macOS)
+                moreContent
+                #else
+                if !moreOpen {
+                    inlineSuggestions
                 }
-                if model.showsRemember {
-                    rememberCard.padding(.top, 4)
+                saveButton.padding(.top, 6)
+                moreRow
+                if moreOpen {
+                    moreContent
+                    discardSection
                 }
-                if let note = model.notLearnedNote {
-                    // Heard on both the microphone and Mac audio: named, but not learned from this recording.
-                    Label {
-                        Text(note).fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
-                    }
-                    .scaledFont(size: 14, relativeTo: .subheadline)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .padding(.top, 4)
-                    .padding(.horizontal, 4)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(note)
-                    .accessibilityValue(note)
-                    .accessibilityIdentifier(AX.NameSpeaker.notLearned)
-                }
+                #endif
             }
             .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaBar(edge: .bottom) { buttons }
-        .task {
-            // Focus once the sheet has settled, and only when the field is empty: a suggested voice comes prefilled,
-            // and a keyboard would cover the saved voices it is shown beside.
-            try? await Task.sleep(for: .milliseconds(350))
-            if model.name.isEmpty, !leftTheField, contactRequest == nil { nameFocused = true }
+    }
+
+    /// What "More options" holds on the iPhone, and what the Mac always shows under the name: the saved people (and,
+    /// in "Who said this?", the other speakers here), From Contacts… (iPhone; the Mac's is beside the field), the scope
+    /// control, Remember this voice and the note for a voice heard on both streams.
+    @ViewBuilder private var moreContent: some View {
+        savedVoicesSection
+        #if !os(macOS)
+        if env.contacts != nil {
+            fromContactsPill
         }
-        // On the form, not the name field's row: the list is presented by a view that stays put while the field's row
-        // animates its focus ring.
-        .contactPicker($contactRequest) { card in contactPicked(card) }
+        #endif
+        if model.showsScope {
+            scope.padding(.top, 6)
+        }
+        if model.showsRemember {
+            rememberCard.padding(.top, 4)
+        }
+        if let note = model.notLearnedNote {
+            // Heard on both the microphone and Mac audio: named, but not learned from this recording.
+            Label {
+                Text(note).fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
+            }
+            .scaledFont(size: 14, relativeTo: .subheadline)
+            .foregroundStyle(DS.Colour.secondary)
+            .padding(.top, 4)
+            .padding(.horizontal, M.labelInset)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(note)
+            .accessibilityValue(note)
+            .accessibilityIdentifier(AX.NameSpeaker.notLearned)
+        }
     }
 
     // MARK: Header
@@ -312,8 +389,10 @@ private struct NameSpeakerForm: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, -6)
-                .padding(.trailing, -6)
+                // The hit area is larger than the disc: pulled out by the difference, so the disc itself ends on the
+                // header's top and trailing edges (on the Mac the cards' edge, M-NameSheet).
+                .padding(.top, -(DS.Space.hit - M.closeDisc) / 2)
+                .padding(.trailing, -(DS.Space.hit - M.closeDisc) / 2)
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier(AX.NameSpeaker.closeButton)
             }
@@ -326,7 +405,7 @@ private struct NameSpeakerForm: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionLabel("Listen")
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, clip in
+                ForEach(Array(shownClips.enumerated()), id: \.element.id) { i, clip in
                     NameClipRow(quote: clip.quote, duration: clip.range.duration,
                                 isPlaying: env.player.playingClipID == clip.id, canPlay: audioURL != nil) {
                         toggleClip(clip)
@@ -346,6 +425,15 @@ private struct NameSpeakerForm: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .surfaceCard(radius: DS.Radius.list)
         }
+    }
+
+    /// Every clip; on the iPhone only the first while the keyboard is up, so "Not now" and "More options" stay above it
+    /// (the sheet is at its tallest then, and a taller detent does not help).
+    private var shownClips: [NameSpeakerModel.Clip] {
+        #if os(iOS)
+        if nameFocused, !moreOpen { return Array(model.clips.prefix(1)) }
+        #endif
+        return model.clips
     }
 
     private func toggleClip(_ clip: NameSpeakerModel.Clip) {
@@ -372,11 +460,12 @@ private struct NameSpeakerForm: View {
                     .textContentType(.name)
                     .submitLabel(.done)
                     .focused($nameFocused)
-                    .onSubmit { nameFocused = false }
+                    .onSubmit { submitName() }
                     .frame(maxWidth: .infinity, minHeight: M.fieldHeight)
                     .accessibilityLabel("Name")
                     .accessibilityIdentifier(AX.NameSpeaker.nameField)
-                if env.contacts != nil {
+                // The Mac keeps From Contacts… beside the field (M-NameSheet); the iPhone's is in More options.
+                if showsFromContactsInField {
                     Button { pickFromContacts() } label: {
                         Text(ContactCopy.fromContacts)
                             .scaledFont(size: 15, relativeTo: .subheadline)
@@ -421,16 +510,73 @@ private struct NameSpeakerForm: View {
                 Text(error)
                     .font(DS.Typo.meta)
                     .foregroundStyle(DS.Colour.destructive)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, M.labelInset)
             }
         }
     }
 
-    // MARK: Saved voices
+    private var showsFromContactsInField: Bool {
+        #if os(macOS)
+        return env.contacts != nil
+        #else
+        return false
+        #endif
+    }
+
+    /// Return in the name field: the Mac saves (M-NameSheet draws ↩ on Save); the iPhone's Done puts the keyboard down.
+    private func submitName() {
+        #if os(macOS)
+        if model.canSave { save() } else { nameFocused = false }
+        #else
+        nameFocused = false
+        #endif
+    }
+
+    // MARK: Suggestions under the name (iPhone, while More options is closed)
+
+    /// The saved people and contacts that match what the field holds (with an empty field, the first saved people in
+    /// the sheet's order), as pills under the field: one tap names without opening More options. A saved person's
+    /// pill is the same pill, with the same id, as in More options; the two are never on screen together.
+    @ViewBuilder private var inlineSuggestions: some View {
+        let people = NamingSuggestions.people(savedVoices, typed: model.name, limit: 4)
+        let cards = NamingSuggestions.contacts(typed: model.name, book: env.contacts, limit: 2)
+        if !people.isEmpty || !cards.isEmpty {
+            FlowLayout(spacing: 8, lineSpacing: 8 - (M.chipHit - M.chipHeight)) {
+                ForEach(people) { profile in
+                    profileChip(profile)
+                }
+                ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
+                    contactChip(card, index: i)
+                }
+            }
+        }
+    }
+
+    /// A contact that matches the typed name: its name goes in the field and Save links it, as From Contacts… does.
+    private func contactChip(_ card: ContactCard, index: Int) -> some View {
+        Button {
+            contactPicked(card)
+            nameFocused = false
+        } label: {
+            chipLabel(fill: DS.Colour.neutralFill, ring: nil, dashed: nil) {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.crop.square")
+                        .accessibilityHidden(true)
+                    Text(card.fullName)
+                }
+                .foregroundStyle(DS.Colour.ink)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(card.fullName), from Contacts")
+        .accessibilityIdentifier(AX.NameSpeaker.contactSuggestion(index))
+    }
+
+    // MARK: Saved people
 
     private var savedVoicesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionLabel("Saved voices")
+            sectionLabel("Saved people")
             FlowLayout(spacing: 8, lineSpacing: 8 - (M.chipHit - M.chipHeight)) {
                 ForEach(savedVoices) { profile in
                     profileChip(profile)
@@ -553,6 +699,8 @@ private struct NameSpeakerForm: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("Remember this voice", isOn: rememberBinding)
                 .labelsHidden()
+                // A switch on the Mac too (M-NameSheet); its own default there is a checkbox.
+                .toggleStyle(.switch)
                 .tint(DS.Colour.accent)
                 .disabled(!model.rememberEnabled)
                 .accessibilityIdentifier(AX.NameSpeaker.rememberToggle)
@@ -571,65 +719,196 @@ private struct NameSpeakerForm: View {
 
     // MARK: Buttons
 
+    private var saveButton: some View {
+        Button(action: save) {
+            saveLabel
+                .foregroundStyle(DS.Colour.onAccent)
+                .lineLimit(1)
+                .background(Capsule(style: .continuous).fill(DS.Colour.accent.opacity(model.canSave ? 1 : 0.35)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canSave)
+        .accessibilityIdentifier(AX.NameSpeaker.saveButton)
+    }
+
+    /// The iPhone's Save fills the sheet's width at 17 pt (P-Name). The Mac's is a pill as wide as its words, in the
+    /// Mac's 13 pt button type, at the trailing end of the bar (M-NameSheet).
+    @ViewBuilder private var saveLabel: some View {
+        #if os(macOS)
+        Text(model.saveTitle)
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 16)
+            .frame(minHeight: M.primaryHeight)
+        #else
+        Text(model.saveTitle)
+            .scaledFont(size: 17, weight: .semibold, relativeTo: .body)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: M.primaryHeight)
+        #endif
+    }
+
+    #if os(macOS)
+    /// The Mac's bar under the form (M-NameSheet): Not Now and Save at its trailing end; then, under a hairline,
+    /// Discard Voice's note with its pill at the trailing end.
     private var buttons: some View {
-        VStack(spacing: 2) {
-            Button(action: save) {
-                Text(model.saveTitle)
-                    .scaledFont(size: 17, weight: .semibold, relativeTo: .body)
-                    .foregroundStyle(DS.Colour.onAccent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, minHeight: M.primaryHeight)
-                    .background(Capsule(style: .continuous).fill(DS.Colour.accent.opacity(model.canSave ? 1 : 0.35)))
-                    .contentShape(Capsule())
+        VStack(spacing: 10) {
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                notNowButton
+                saveButton
             }
-            .buttonStyle(.plain)
-            .disabled(!model.canSave)
-            .accessibilityIdentifier(AX.NameSpeaker.saveButton)
             if let discardError {
-                Text(discardError)
-                    .font(DS.Typo.meta)
-                    .foregroundStyle(DS.Colour.destructive)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 4)
-                    .accessibilityIdentifier(AX.NameSpeaker.discardError)
+                discardErrorText(discardError)
             }
             if offersDiscard {
-                HStack(spacing: 0) {
-                    notNowButton
-                    textButton(NameSpeakerCopy.discardTitle, colour: DS.Colour.destructive, action: discard)
-                        .accessibilityIdentifier(AX.NameSpeaker.discardButton)
+                Divider()
+                HStack(alignment: .center, spacing: 12) {
+                    Text(model.discardNote)
+                        .scaledFont(size: 12, relativeTo: .caption)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier(AX.NameSpeaker.discardNote)
+                    Button(action: discard) {
+                        Text(NameSpeakerCopy.discardTitle)
+                    }
+                    .buttonStyle(PillButtonStyle(.destructive))
+                    .accessibilityLabel(NameSpeakerCopy.discardTitle)
+                    .accessibilityIdentifier(AX.NameSpeaker.discardButton)
                 }
-                Text(model.discardNote)
-                    .scaledFont(size: 12, relativeTo: .caption)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier(AX.NameSpeaker.discardNote)
-            } else {
-                notNowButton
             }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
-        // On the iPhone the bar's last line sits partly over the home-indicator inset so the first detent shows the
-        // whole form, as on the board; the Mac has no such inset.
-        .overlapHomeIndicator(by: 14)
+        .padding(.bottom, 16)
+    }
+    #endif
+
+    private func discardErrorText(_ message: String) -> some View {
+        Text(message)
+            .font(DS.Typo.meta)
+            .foregroundStyle(DS.Colour.destructive)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+            .accessibilityIdentifier(AX.NameSpeaker.discardError)
     }
 
+    // MARK: Not now and More options (iPhone)
+
+    /// "Not now" at the left, "More options" with its chevron at the right (P-Name).
+    private var moreRow: some View {
+        HStack(spacing: 0) {
+            Button(action: onNotNow) {
+                Text(notNowTitle)
+                    .scaledFont(size: 16, relativeTo: .callout)
+                    .foregroundStyle(DS.Colour.accentText)
+                    .frame(minHeight: DS.Space.hit)
+                    .padding(.horizontal, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(notNowTitle)
+            .accessibilityIdentifier(AX.NameSpeaker.notNowButton)
+            Spacer(minLength: 8)
+            Button(action: toggleMore) {
+                HStack(spacing: 6) {
+                    Text(Self.moreOptionsTitle)
+                        .scaledFont(size: 16, relativeTo: .callout)
+                    Image(systemName: moreOpen ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(DS.Colour.secondary)
+                .frame(minHeight: DS.Space.hit)
+                .padding(.horizontal, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Self.moreOptionsTitle)
+            .accessibilityValue(moreOpen ? "Open" : "Closed")
+            .accessibilityIdentifier(AX.NameSpeaker.moreOptions)
+        }
+        // Each button's touch area reaches 8 pt past its words: pulled out so "Not now" starts under the labels above
+        // it, and the chevron ends as far inside the cards' other edge.
+        .padding(.horizontal, M.labelInset - 8)
+    }
+
+    private static let moreOptionsTitle = "More options"
+
+    private func toggleMore() {
+        let open = !moreOpen
+        // The keyboard goes down first, so what opens is not under it.
+        if open { nameFocused = false }
+        withAnimation(.snappy) { moreChoice = open }
+        onMoreChanged(open)
+    }
+
+    /// From Contacts… as More options draws it on the iPhone (P-Name-More): an outlined pill.
+    private var fromContactsPill: some View {
+        Button { pickFromContacts() } label: {
+            chipLabel(fill: DS.Colour.surface, ring: nil, dashed: nil) {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.crop.square")
+                        .accessibilityHidden(true)
+                    Text(ContactCopy.fromContacts)
+                }
+                .foregroundStyle(DS.Colour.ink)
+            }
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(DS.Colour.sharedOutline, lineWidth: 1)
+                    .padding(.vertical, (M.chipHit - M.chipHeight) / 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(ContactCopy.fromContacts)
+        .accessibilityIdentifier(AX.NameSpeaker.fromContacts)
+    }
+
+    /// Discard Voice at the end of More options on the iPhone, with its note beside it (P-Name-More).
+    @ViewBuilder private var discardSection: some View {
+        if let discardError {
+            discardErrorText(discardError)
+        }
+        if offersDiscard {
+            HStack(alignment: .center, spacing: 12) {
+                Button(action: discard) {
+                    Label(NameSpeakerCopy.discardTitle, systemImage: "trash")
+                }
+                .buttonStyle(PillButtonStyle(.destructive))
+                .accessibilityLabel(NameSpeakerCopy.discardTitle)
+                .accessibilityIdentifier(AX.NameSpeaker.discardButton)
+                Text(model.discardNote)
+                    .scaledFont(size: 12, relativeTo: .caption)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier(AX.NameSpeaker.discardNote)
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    /// "Not now" on the iPhone, "Not Now" on the Mac (a button title there).
+    private var notNowTitle: String { NamingCoach.notNowTitle(platform: .current) }
+
     private var notNowButton: some View {
-        textButton(NameSpeakerCopy.notNowTitle, colour: DS.Colour.accentText, action: onNotNow)
+        textButton(notNowTitle, colour: DS.Colour.accentText, action: onNotNow)
             .accessibilityIdentifier(AX.NameSpeaker.notNowButton)
     }
 
     private func textButton(_ title: String, colour: Color, action: @escaping () -> Void) -> some View {
+        // As wide as its words and as tall as Save beside it, in the Mac's 13 pt button type (M-NameSheet).
         Button(action: action) {
             Text(title)
-                .scaledFont(size: 16, relativeTo: .callout)
+                .scaledFont(size: M.bodyText, weight: .medium, relativeTo: .callout)
                 .foregroundStyle(colour)
-                .frame(maxWidth: .infinity, minHeight: M.linkHeight)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: M.primaryHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -668,7 +947,15 @@ private struct NameSpeakerForm: View {
 
     private func save() {
         do {
+            let turns = model.labelledTurnCount
+            let savedName = model.payoffName
             let result = try model.save(using: env.store)
+            if result != nil {
+                // A name was saved (not a turn moved to another speaker here): the payoff, and the naming prompt is
+                // over for good on this device.
+                env.settings.namingCoachDone = true
+                showNamingPayoff?(NamingPayoff.saved(name: savedName, turns: turns, result: result))
+            }
             if let picked = pickedContact,
                let voice = ContactNaming.voiceToLink(savedProfileID: result?.profileID, fieldName: model.name,
                                                      pickedName: picked.name) {
@@ -697,19 +984,32 @@ private struct NameSpeakerForm: View {
         }
     }
 
-    private func sectionLabel(_ text: String) -> some View {
+    /// "Listen", "Name", "Saved people". On the Mac small capitals, as the inspector's headings beside the sheet are
+    /// (`InspectorSectionHeading`; M-NameSheet); VoiceOver reads the words as written.
+    @ViewBuilder private func sectionLabel(_ text: String) -> some View {
+        #if os(macOS)
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.5)
+            .foregroundStyle(DS.Colour.secondary)
+            .padding(.top, 8)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isHeader)
+        #else
         Text(text)
             .scaledFont(size: 13, weight: .semibold, relativeTo: .footnote)
             .foregroundStyle(DS.Colour.secondary)
             .padding(.top, 8)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, M.labelInset)
             .accessibilityAddTraits(.isHeader)
+        #endif
     }
 }
 
 /// A Listen clip: an ink play disc (accent while playing), the quoted words on one line and the clip's length. Without
-/// local audio the row is the quote alone (no disc, no button).
-private struct NameClipRow: View {
+/// local audio the row is the quote alone (no disc, no button). Also the clip of the Mac's naming popover and of the
+/// naming prompt (`NamingPopover.swift`, `NamingCoachCard.swift`).
+struct NameClipRow: View {
     let quote: String
     let duration: TimeInterval
     let isPlaying: Bool
@@ -760,8 +1060,14 @@ private struct NameClipRow: View {
     }
 }
 
-/// The sheet's first height: the mockup's 640 pt (LabelSpeaker), or the whole height on smaller screens.
-/// A fraction would measure against the safe-area height and come out about 55 pt short on iPhone 15.
+/// The sheet's height with "More options" open: the mockup's 640 pt (LabelSpeaker), or the whole height on smaller
+/// screens. A fraction would measure against the safe-area height and come out about 55 pt short on iPhone 15.
 struct NameSheetDetent: CustomPresentationDetent {
     static func height(in context: Context) -> CGFloat? { Swift.min(context.maxDetentValue, 640) }
+}
+
+/// The sheet's first height while "More options" is closed (P-Name): the clips, the name, its suggestion pills, Save
+/// and the Not now / More options line.
+struct NameSheetCompactDetent: CustomPresentationDetent {
+    static func height(in context: Context) -> CGFloat? { Swift.min(context.maxDetentValue, 600) }
 }

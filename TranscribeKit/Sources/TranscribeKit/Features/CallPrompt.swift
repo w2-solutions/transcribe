@@ -180,7 +180,7 @@ public struct CallPromptRules: Sendable {
 
 /// Every string of the call prompt and its setting (Mac only).
 public enum CallPromptCopy {
-    public static let namePlaceholder = "Meeting name (optional)"
+    public static let namePlaceholder = "Recording name (optional)"
     public static let notNow = "Not Now"
     public static let record = "Record"
     public static let settingsHeader = "Calls"

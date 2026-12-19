@@ -314,7 +314,11 @@ public struct SummaryCopy: Sendable, Equatable {
 
     // MARK: Settings → Summaries
 
-    public static let settingsTitle = "Summaries"
+    /// The combined place for summaries and the model list (the Mac pane, the iPhone page and its root row; it was
+    /// "Summaries" until the glass build of 2026-12-19).
+    public static let settingsTitle = "Summaries & Models"
+    /// The Summaries half of it (the Mac pane's segment, a section heading).
+    public static let summariesSegmentTitle = "Summaries"
     public static let autoSwitch = "Summarise recordings automatically"
     /// The switch under it (`AppSettings.suggestTags`, `auto-tags.md`), and what it does.
     public static let suggestTagsSwitch = "Suggest tags"

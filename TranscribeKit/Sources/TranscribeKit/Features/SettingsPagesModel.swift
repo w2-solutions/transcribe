@@ -72,6 +72,36 @@ public enum SettingsPagesModel {
         }
     }
 
+    // MARK: The iPhone root's groups (glass build of 2026-12-19; board P-Set-Root)
+
+    /// A headed card of the iPhone root.
+    public struct PhoneGroup: Equatable, Sendable {
+        public var heading: String
+        public var rows: [SettingsOverviewRow]
+
+        public init(heading: String, rows: [SettingsOverviewRow]) {
+            self.heading = heading; self.rows = rows
+        }
+    }
+
+    /// The areas of each group, in order. Models is in none: it is a row inside Summaries & Models.
+    static let phoneGroupAreas: [(heading: String, areas: [SettingsArea])] = [
+        ("Record", [.recording, .alwaysOn]),
+        ("After recording", [.summaries]),
+        ("Your data", [.icloud, .sharing]),
+        ("App", [.general, .about]),
+    ]
+
+    /// The iPhone root under "Where your recordings are", grouped by job: "Record" (Recording, Always-on), "After
+    /// recording" (Summaries & Models), "Your data" (iCloud, Sharing) and "App" (General, About). Built from the rows
+    /// the root shows (`shownRows`), so a row this build hides stays hidden; a group left with no row is left out.
+    public static func phoneGroups(_ rows: [SettingsOverviewRow]) -> [PhoneGroup] {
+        phoneGroupAreas.compactMap { group -> PhoneGroup? in
+            let found: [SettingsOverviewRow] = group.areas.compactMap { area in rows.first { $0.area == area } }
+            return found.isEmpty ? nil : PhoneGroup(heading: group.heading, rows: found)
+        }
+    }
+
     // MARK: Recording
 
     /// The Speech models card's rows: "Parakeet TDT v3" with "Speech" under it, then "Speaker separation".

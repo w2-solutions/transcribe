@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// | Style | iPhone | Mac |
 /// |---|---|---|
-/// | `.filled` (the user's own recording) | `DS.Colour.surface`, radius 20, padding 14/16, soft shadow | no fill, radius 12, padding 10/12; `accentFill` when selected |
+/// | `.filled` (the user's own recording) | `DS.Colour.surface`, radius 20, padding 14/16, soft shadow | no fill, radius 12, padding 10/12; white in an accent outline when selected |
 /// | `.outlined` (a shared copy) | no fill, 1.5 pt `sharedOutline` border, radius 20, no shadow | the same border, radius 12, 4 pt apart from its neighbours |
 ///
 /// Content sits on a plain surface, never glass. The caller makes it a button or a navigation link.
@@ -51,19 +51,24 @@ public struct TimelineCard<Content: View>: View {
         switch style {
         case .outlined:
             if isSelectedOnMac {
-                shape.fill(DS.Colour.accentFill)
-                    .overlay { shape.strokeBorder(DS.Colour.sharedOutline, lineWidth: 1.5) }
+                selectedOnMac(shape)
             } else {
                 shape.strokeBorder(DS.Colour.sharedOutline, lineWidth: 1.5)
             }
         case .filled:
             #if os(macOS)
-            shape.fill(isSelected ? DS.Colour.accentFill : Color.clear)
+            if isSelected { selectedOnMac(shape) }
             #else
             shape.fill(DS.Colour.surface)
                 .shadow(color: DS.Colour.shadow.opacity(0.06), radius: 5, x: 0, y: 2)
             #endif
         }
+    }
+
+    /// The Mac's chosen row (board Main): a white card in an accent outline.
+    private func selectedOnMac(_ shape: RoundedRectangle) -> some View {
+        shape.fill(DS.Colour.surface)
+            .overlay { shape.strokeBorder(DS.Colour.accent, lineWidth: 1.5) }
     }
 
     private var isSelectedOnMac: Bool {

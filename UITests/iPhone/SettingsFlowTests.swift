@@ -59,13 +59,17 @@ final class SettingsFlowTests: FlowTestCase {
         Wait.label(icloud, equals: "iCloud")
         Wait.value(icloud, equals: "Off")
         XCTAssertLessThan(device.frame.midY, icloud.frame.midY, "This iPhone comes first")
-        let alwaysOn = app.waitFor(AX.Settings.row("alwaysOn"))
-        Wait.label(alwaysOn, contains: "Always-on listening")
+        // Glass build (2026-12-19): the rows are grouped by job, Recording first; Models is inside Summaries & Models.
+        let recording = app.waitFor(AX.Settings.row("recording"))
+        Wait.label(recording, contains: "Recording")
+        XCTAssertLessThan(icloud.frame.midY, recording.frame.midY, "The card comes before the rows")
+        let alwaysOn = app.scrollTo(AX.Settings.row("alwaysOn"))
+        Wait.label(alwaysOn, contains: "Always-on")
         Wait.value(alwaysOn, equals: "Off")
-        XCTAssertLessThan(icloud.frame.midY, alwaysOn.frame.midY, "The card comes before the rows")
+        XCTAssertLessThan(recording.frame.midY, alwaysOn.frame.midY, "Always-on comes after Recording")
+        XCTAssertFalse(app.element(AX.Settings.row("models")).exists, "Models is inside Summaries & Models")
         var above = alwaysOn
-        for (name, title) in [("recording", "Recording"), ("models", "Models"), ("summaries", "Summaries"), ("general", "General"),
-                              ("about", "About")] {
+        for (name, title) in [("summaries", "Summaries & Models"), ("general", "General"), ("about", "About")] {
             let row = app.scrollTo(AX.Settings.row(name))
             Wait.label(row, contains: title)
             XCTAssertLessThan(above.frame.midY, row.frame.midY, "\(title) comes after \(above.identifier)")
@@ -167,13 +171,13 @@ final class SettingsFlowTests: FlowTestCase {
     /// Default, and, while the list holds only Apple’s model, the footnote saying nothing is sent anywhere.
     @MainActor func testSummariesSwitchAndFootnote() {
         let app = launchSettings()
-        let models = app.scrollTo(AX.Settings.row("models"))
-        Wait.label(models, contains: "Models")
-        Wait.until(models, "value CONTAINS %@ AND value CONTAINS %@", "model", "on this iPhone")
         let row = app.scrollTo(AX.Settings.row("summaries"))
         Wait.label(row, contains: "Summaries")
         Wait.value(row, equals: "On")
         app.portBOpenSettingsRow("summaries")
+        // Glass build: the first ready model is named on the Models row of this page, no longer on the root.
+        let models = app.scrollTo(AX.Summaries.uses)
+        Wait.until(models, "value CONTAINS %@ AND value CONTAINS %@", "model", "on this iPhone")
         let auto = app.waitFor(AX.Summaries.auto)
         Wait.label(auto, contains: "Summarise recordings automatically")
         Wait.switchState(auto, on: true)
@@ -226,8 +230,8 @@ final class SettingsFlowTests: FlowTestCase {
     /// is disabled and the footnote says summaries come by sync; on Models the list has no row of this iPhone.
     @MainActor func testSwitchDisabledOnAnIneligiblePhone() {
         let app = launchSettings(extraEnvironment: ["TRANSCRIBE_LLM": "ineligible"])
-        Wait.value(app.scrollTo(AX.Settings.row("models")), equals: "No model ready")
         app.portBOpenSettingsRow("summaries")
+        Wait.value(app.scrollTo(AX.Summaries.uses), equals: "No model ready")
         let auto = app.waitFor(AX.Summaries.auto)
         Wait.check(auto, "the switch is disabled") { !$0.toggleControl.isEnabled }
         Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "This iPhone can’t run Apple’s on-device model.")

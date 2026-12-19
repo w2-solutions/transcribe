@@ -80,6 +80,7 @@ struct RecordingScreenTests {
     @Test func captionsUnderTheButtons() {
         #expect(RecordingScreen.pauseCaption(isPaused: false) == "Pause")
         #expect(RecordingScreen.pauseCaption(isPaused: true) == "Resume")
+        #expect(RecordingScreen.stopCaption == "Stop")
         #expect(RecordingScreen.markCaption(0) == "Mark")
         #expect(RecordingScreen.markCaption(1) == "1 mark")
         #expect(RecordingScreen.markCaption(3) == "3 marks")

@@ -11,6 +11,9 @@ private let discardLog = Logger(subsystem: "ai.w2solutions.transcribe", category
 // puts `showDiscardUndo` in the environment the sheet inherits and draws the toast over the screen below. Anything
 // else that discards (People's swipe, the transcript chip's menu) can call `showDiscardUndo` too, so there is one
 // toast for every discard.
+//
+// The same host also shows the naming payoff toast (glass build of 2026-12-19, `NamingPayoffToast.swift`): it puts
+// `showNamingPayoff` in the environment beside `showDiscardUndo`, so every root that hosts the one hosts the other.
 
 extension EnvironmentValues {
     /// Shows the Undo toast for a discard. Set by `discardUndoHost()`; nil where no host is above.
@@ -35,17 +38,40 @@ private struct DiscardUndoHost: ViewModifier {
     @Environment(\.toastDuration) private var toastDuration
     @State private var shown: DiscardUndo?
     @State private var generation = 0
+    /// The naming payoff: the line showing now, and a count that restarts its timer for each new payoff.
+    @State private var payoffLine: String?
+    @State private var payoffPages: [String] = []
+    @State private var payoffGeneration = 0
 
     func body(content: Content) -> some View {
         content
             .environment(\.showDiscardUndo, { (undo: DiscardUndo) in show(undo) })
+            .environment(\.showNamingPayoff, { (payoff: NamingPayoff) in showPayoff(payoff) })
             .overlay(alignment: .bottom) {
-                if let shown {
-                    DiscardUndoToast(text: shown.toast, toastID: toastID, undoID: undoID) { undo(shown) }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12 + bottomInset)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                VStack(spacing: 8) {
+                    if let payoffLine {
+                        NamingPayoffToast(text: payoffLine)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if let shown {
+                        DiscardUndoToast(text: shown.toast, toastID: toastID, undoID: undoID) { undo(shown) }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12 + bottomInset)
+            }
+            .task(id: payoffGeneration) {
+                guard payoffGeneration > 0 else { return }
+                let hold = max(Duration.seconds(NamingPayoff.holdSeconds), toastDuration)
+                // One line at a time: the payoff, then the note when the voice could not be remembered.
+                for page in payoffPages {
+                    withAnimation(.snappy) { payoffLine = page }
+                    AccessibilityNotification.Announcement(page).post()
+                    try? await Task.sleep(for: hold)
+                    guard !Task.isCancelled else { return }
+                }
+                withAnimation(.snappy) { payoffLine = nil }
             }
             .task(id: generation) {
                 guard generation > 0 else { return }
@@ -63,6 +89,14 @@ private struct DiscardUndoHost: ViewModifier {
         AccessibilityNotification.Announcement(undo.toast).post()
     }
 
+    /// A new payoff replaces the one showing (its timer starts again).
+    private func showPayoff(_ payoff: NamingPayoff) {
+        let pages = payoff.pages
+        guard !pages.isEmpty else { return }
+        payoffPages = pages
+        payoffGeneration += 1
+    }
+
     private func undo(_ undo: DiscardUndo) {
         do {
             try env.store.undoDiscardSpeaker(undo.voice)
@@ -73,23 +107,33 @@ private struct DiscardUndoHost: ViewModifier {
     }
 }
 
-/// "Discarded “Speaker 3”" and Undo, in a glass capsule (it floats over the content).
+/// "Discarded “Speaker 3”" and Undo, in a glass capsule (it floats over the content). It shows right under the naming
+/// payoff toast, so it has the kit `GlassToast`'s sizes: 13 pt semibold in a 36 pt capsule on the Mac, 15 pt in 44 pt
+/// on the iPhone, 16 pt in from the leading edge, 12 pt before Undo.
 struct DiscardUndoToast: View {
     let text: String
     let toastID: String
     let undoID: String
     let onUndo: () -> Void
 
+    #if os(macOS)
+    private static let textSize: CGFloat = 13
+    private static let height: CGFloat = 36
+    #else
+    private static let textSize: CGFloat = 15
+    private static let height: CGFloat = 44
+    #endif
+
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Text(text)
-                .scaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
+                .scaledFont(size: Self.textSize, weight: .semibold, relativeTo: .subheadline)
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(2)
                 .accessibilityIdentifier(toastID)
             Button(action: onUndo) {
                 Text(NameSpeakerCopy.undoTitle)
-                    .scaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
+                    .scaledFont(size: Self.textSize, weight: .semibold, relativeTo: .subheadline)
                     .foregroundStyle(DS.Colour.accentText)
                     .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit)
                     .contentShape(Rectangle())
@@ -98,9 +142,10 @@ struct DiscardUndoToast: View {
             .accessibilityLabel(NameSpeakerCopy.undoTitle)
             .accessibilityIdentifier(undoID)
         }
-        .padding(.leading, 18)
+        .padding(.leading, 16)
         .padding(.trailing, 8)
-        .glassEffect(.regular, in: .capsule)
+        .frame(minHeight: Self.height)
+        .glassCapsule()
         .accessibilityElement(children: .contain)
     }
 }

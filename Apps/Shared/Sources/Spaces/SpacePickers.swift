@@ -86,7 +86,7 @@ struct SpacePeoplePicker: View {
             }
             ListFootnote(SpacesCopy.peopleNote)
         }
-        .navigationTitle(SpacesCopy.peopleIn(name))
+        .spacesPageTitle(SpacesCopy.peopleIn(name), pushed: true)
         .inlineNavigationTitle()
         .alert(SpacesCopy.couldntSave, isPresented: Binding(get: { errorMessage != nil },
                                                             set: { if !$0 { errorMessage = nil } })) {
@@ -150,7 +150,7 @@ struct SpaceDevicePicker: View {
             }
             ListFootnote(SpacesCopy.devicesNote)
         }
-        .navigationTitle(SpacesCopy.newRecordingsOn)
+        .spacesPageTitle(SpacesCopy.newRecordingsOn, pushed: true)
         .inlineNavigationTitle()
         .alert(SpacesCopy.couldntSave, isPresented: Binding(get: { errorMessage != nil },
                                                             set: { if !$0 { errorMessage = nil } })) {

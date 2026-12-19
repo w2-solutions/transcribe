@@ -24,7 +24,7 @@ final class VoicesFlowTests: FlowTestCase {
 
         // The unnamed voice is counted and listed (expanded until the user collapses it).
         let section = app.waitFor(AX.People.unnamed)
-        Wait.label(section, equals: "Unnamed voices · 1")
+        Wait.label(section, equals: "Needs a name · 1")
         Wait.value(section, equals: "expanded")
         Wait.label(app.waitFor(AX.People.unnamedRow(0)), contains: "Speaker 2")
         XCTAssertFalse(app.element(AX.People.unnamedRow(1)).exists, "One unnamed voice")

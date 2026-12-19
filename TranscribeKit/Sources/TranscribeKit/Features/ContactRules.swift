@@ -8,12 +8,18 @@ import TranscribeCore
 // MARK: A contact's names and lines
 
 public extension ContactCard {
-    /// "Karan Mehta": the given and family names; else the organisation; else the first email address, then the first
-    /// phone number; "" for a contact with none of these.
-    var fullName: String {
+    /// The name the contact itself carries: the given and family names, else the nickname, else the organisation; nil
+    /// with none of these. A contact that has one is never asked for a name (Liam, 2026-12-19).
+    var ownName: String? {
         let parts = [givenName, familyName].map(Self.clean).filter { !$0.isEmpty }
         if !parts.isEmpty { return parts.joined(separator: " ") }
-        if !Self.clean(organisation).isEmpty { return Self.clean(organisation) }
+        return [nickname, organisation].map(Self.clean).first { !$0.isEmpty }
+    }
+
+    /// "Karan Mehta": `ownName`, else the first email address, then the first phone number; "" for a contact with
+    /// none of these.
+    var fullName: String {
+        if let ownName { return ownName }
         if let email = emails.first.map({ Self.clean($0.value) }), !email.isEmpty { return email }
         if let phone = phones.first.map({ Self.clean($0.value) }), !phone.isEmpty { return phone }
         return ""

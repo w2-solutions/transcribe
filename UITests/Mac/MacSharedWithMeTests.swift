@@ -168,7 +168,7 @@ final class MacSharedWithMeTests: FlowTestCase {
                    contains: "Recordings from Sam and Priya are no longer shared with you.")   // both senders, both named
         app.waitForGone(AX.SharedTranscript.screen)
         app.waitForGone(AX.Home.row(0))
-        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "empty")
+        app.portBWaitForEmptyTimeline()
     }
 
     /// Sam un-shares only D while it is open (`TRANSCRIBE_SHARING_WITHDRAW_ONE`): the pane says so in place (the

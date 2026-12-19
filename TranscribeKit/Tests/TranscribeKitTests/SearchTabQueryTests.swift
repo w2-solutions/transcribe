@@ -111,7 +111,7 @@ struct SearchTabQueryTests {
         #expect(chips.map(\.label) == ["Work", "Personal", "Karan", "💼 Clients", "Yesterday", "Evening", "Mine"])
         #expect(chips.map(\.kind) == [.space, .space, .person, .tag, .when, .when, .whose])
         #expect(chips[0].accessibilityLabel == "Space, Work")
-        #expect(chips[6].accessibilityLabel == "Whose, Mine")
+        #expect(chips[6].accessibilityLabel == "From, Mine")
         #expect(chips[3].removeAccessibilityLabel == "Remove Clients")
         #expect(chips[0].removeAccessibilityLabel == "Remove Work")
         #expect(chips[2].slot == 0)
@@ -240,7 +240,7 @@ struct SearchTabQueryTests {
     @Test func noResultsNamesWhatWasSearched() {
         let work = SearchTabChip(filter: .space(Self.work.id), label: "Work", accessibilityLabel: "Space, Work")
         let shared = SearchTabChip(filter: .whose(.sharedWithMe), label: "Shared with me",
-                                   accessibilityLabel: "Whose, Shared with me")
+                                   accessibilityLabel: "From, Shared with me")
         #expect(SearchTabCopy.noResults(keyword: " budget ", chips: [work]) == "Nothing found for “budget” · Work.")
         #expect(SearchTabCopy.noResults(keyword: "", chips: [shared]) == "Nothing shared with you yet")
         #expect(SearchTabCopy.noResults(keyword: "x", chips: [shared]) == "Nothing found for “x” · Shared with me.")

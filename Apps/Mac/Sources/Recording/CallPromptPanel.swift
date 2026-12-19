@@ -29,7 +29,7 @@ struct CallPromptContent: Equatable {
 
 /// The call prompt's window: a borderless panel at the top right of the screen that shows without activating
 /// Transcribe or becoming key, so the call app keeps its focus. It becomes key only when the user clicks into the
-/// meeting name field (`becomesKeyOnlyIfNeeded`), and even then Transcribe stays in the background
+/// recording name field (`becomesKeyOnlyIfNeeded`), and even then Transcribe stays in the background
 /// (`.nonactivatingPanel`, set at init as `HUDPanel` explains). Left out of screen sharing (`sharingType = .none`):
 /// the prompt is for the person at this Mac, not for the people on the call.
 final class CallPromptPanel: NSPanel {
@@ -52,7 +52,7 @@ final class CallPromptPanel: NSPanel {
         animationBehavior = .utilityWindow
     }
 
-    /// Only for typing a meeting name; the buttons work without it.
+    /// Only for typing a recording name; the buttons work without it.
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
@@ -78,6 +78,10 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     var onRecord: ((CallPromptRules.Prompt, String) -> Void)?
     var onKeepRecording: ((CallPromptRules.StopPrompt) -> Void)?
     var onStop: ((CallPromptRules.StopPrompt) -> Void)?
+    /// ⋯ → Don't Ask About Calls: the setting goes off (`MacCallPrompt`), which takes the prompt away.
+    var onDontAsk: (() -> Void)?
+    /// ⋯ → Call Settings…: Settings → Calls.
+    var onCallSettings: (() -> Void)?
 
     private let offScreen: Bool
     private var panel: CallPromptPanel?
@@ -106,7 +110,9 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
                                       case .record(let prompt): self?.onRecord?(prompt, name)
                                       case .stop(let stop): self?.onStop?(stop)
                                       }
-                                  })
+                                  },
+                                  onDontAsk: { [weak self] in self?.onDontAsk?() },
+                                  onCallSettings: { [weak self] in self?.onCallSettings?() })
         let panel = self.panel ?? makePanel(view)
         host?.rootView = view
         // Measured apart from the panel's hosting view: with `sizingOptions` empty its `fittingSize` is zero, and a
@@ -153,19 +159,30 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 }
 
 /// The prompt (boards R-Mac-CallPrompt and R-Mac-CallEnded, drawn from the approved mock-up's call with no calendar):
-/// a phone in an icon tile beside "<App> is in a call", the optional meeting name across the panel, what Record captures
-/// with the reminder to tell everyone, then Not Now and Record (record red: it starts a recording). Return in the name
+/// a phone in an icon tile beside "<App> is in a call" with a ⋯ menu at its right (glass build of 2026-12-19, board
+/// M-CallPrompt: "Don't Ask About Calls", which turns "Ask to record calls" off, and "Call Settings…"), the optional
+/// recording name across the panel, what Record captures with the reminder to tell everyone, then Not Now and Record
+/// (record red: it starts a recording). Return in the name
 /// field records; Esc is Not Now once the panel has the keyboard. When a recorded call ends it asks instead whether to
 /// stop: the title with "Transcribe is still recording." under it, then Keep Recording (also Esc) and Stop Recording
 /// (ink), with no name field. Mac sizes, fixed (the Mac has no Dynamic Type): 300 wide, 14 pt padding, radius 16, a
-/// 32 pt tile, the title 14 semibold, the field 28 high in 13 pt, the line 12 pt, buttons 28 high.
+/// 32 pt tile, the title 14 semibold, the field 28 high in 13 pt, the line 12 pt, buttons and ⋯ 28 high. The tile, the
+/// words beside it and ⋯ share one centre line.
 struct CallPromptView: View {
     let content: CallPromptContent
     /// Not Now, or Keep Recording.
     let onDismiss: () -> Void
     /// Record with the typed name, or Stop Recording.
     let onConfirm: (String) -> Void
+    /// ⋯ → Don't Ask About Calls.
+    var onDontAsk: () -> Void = {}
+    /// ⋯ → Call Settings….
+    var onCallSettings: () -> Void = {}
     @State private var name = ""
+
+    static let more = "More"
+    static let dontAsk = "Don’t Ask About Calls"
+    static let callSettings = "Call Settings…"
 
     static let padding: CGFloat = 14
     static let cornerRadius: CGFloat = 16
@@ -174,7 +191,7 @@ struct CallPromptView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 // The same phone on both boards; "ended" is in the words.
                 Image(systemName: "phone")
                     .font(.system(size: 15, weight: .medium))
@@ -194,6 +211,9 @@ struct CallPromptView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if !content.asksToStop {
+                    moreMenu
+                }
             }
             if !content.asksToStop {
                 TextField(CallPromptCopy.namePlaceholder, text: $name)
@@ -206,7 +226,7 @@ struct CallPromptView: View {
                     .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(DS.Colour.ink.opacity(0.14), lineWidth: 1))
                     .onSubmit { onConfirm(name) }
-                    .accessibilityLabel("Meeting name")
+                    .accessibilityLabel(CallPromptCopy.namePlaceholder)
                     .accessibilityIdentifier(AX.CallPrompt.name)
                 bodyText
             }
@@ -231,7 +251,7 @@ struct CallPromptView: View {
         }
         .padding(Self.padding)
         .frame(width: CallPromptPresenter.width)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        .glassPanel(radius: Self.cornerRadius)
         .tint(DS.Colour.accent)
         // The prompt shows while another app is in front: draw its controls as active, since greyed controls would
         // read as disabled.
@@ -244,6 +264,30 @@ struct CallPromptView: View {
         .accessibilityIdentifier(AX.CallPrompt.panel)
     }
 
+    /// ⋯ on the question about a new call: the one switch that covers both prompts, and where it lives in Settings.
+    private var moreMenu: some View {
+        Menu {
+            Button(Self.dontAsk, action: onDontAsk)
+                .accessibilityIdentifier(AX.MacMenus.callPromptDontAsk)
+            Button(Self.callSettings, action: onCallSettings)
+                .accessibilityIdentifier(AX.MacMenus.callPromptSettings)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(DS.Colour.ink)
+                .frame(width: Self.controlHeight, height: Self.controlHeight)
+                .background(DS.Colour.neutralFill, in: Circle())
+                .contentShape(Circle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .tint(DS.Colour.ink)
+        .accessibilityLabel(Self.more)
+        .accessibilityIdentifier(AX.MacMenus.callPromptMore)
+    }
+
     /// What Record captures, or "Transcribe is still recording.".
     private var bodyText: some View {
         Text(content.body)
@@ -254,8 +298,9 @@ struct CallPromptView: View {
     }
 }
 
-/// The prompt's buttons as the boards draw them: 28 high, 12 pt in, radius 7. Not Now and Keep Recording on a grey
-/// fill; Record in record red (it starts a recording); Stop Recording in ink.
+/// The prompt's buttons as the boards draw them (M-CallPrompt, M-CallEnded): capsules 28 high, 12 pt in, as the app's
+/// other pills are. Not Now and Keep Recording on a grey fill; Record in record red (it starts a recording) after the
+/// board's dot; Stop Recording in ink after the board's square.
 private struct CallPromptButtonStyle: ButtonStyle {
     enum Role { case secondary, record, stop }
     let role: Role
@@ -263,14 +308,36 @@ private struct CallPromptButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: role == .secondary ? .medium : .semibold))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 12)
-            .frame(height: CallPromptView.controlHeight)
-            .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .opacity(configuration.isPressed ? 0.75 : (isEnabled ? 1 : 0.5))
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        HStack(spacing: 6) {
+            mark
+            configuration.label
+        }
+        .font(.system(size: 13, weight: role == .secondary ? .medium : .semibold))
+        .foregroundStyle(foreground)
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(height: CallPromptView.controlHeight)
+        .background(fill, in: Capsule(style: .continuous))
+        .opacity(configuration.isPressed ? 0.75 : (isEnabled ? 1 : 0.5))
+        .contentShape(Capsule(style: .continuous))
+    }
+
+    /// The record dot and the stop square the boards draw before the words; drawings only.
+    @ViewBuilder private var mark: some View {
+        switch role {
+        case .secondary:
+            EmptyView()
+        case .record:
+            Circle()
+                .fill(foreground)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+        case .stop:
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(foreground)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+        }
     }
 
     private var fill: Color {

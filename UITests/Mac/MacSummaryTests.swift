@@ -37,20 +37,12 @@ final class MacSummaryTests: FlowTestCase {
     /// collapsed with the provenance line, as before (the redesign of 2026-12-11), and Show More expands it.
     @MainActor func testSummaryExpandsWithShowMore() {
         let app = launch(card: 2)
-        let section = app.waitFor(AX.Transcript.Summary.section, timeout: 15)
+        app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
-        // The heading's chevron opens and closes the summary; Show More shows only while it is closed.
+        // In the inspector's Summary tab it opens whole (glass build). The heading's chevron opens and closes the summary; Show More shows only while it is closed.
         let header = app.waitFor(AX.Transcript.Summary.header)
         Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on your other Mac.")
 
-        if section.frame.width < 600 {
-            // Narrow: collapsed until Show More.
-            Wait.value(header, equals: "Collapsed")
-            XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder yet")
-            let toggle = app.waitFor(AX.Transcript.Summary.toggle)
-            Wait.label(toggle, equals: "Show More")
-            toggle.click()
-        }
         Wait.value(header, equals: "Expanded")
         app.waitForGone(AX.Transcript.Summary.toggle)
         app.waitFor(AX.Transcript.Summary.point(2))
@@ -105,7 +97,8 @@ final class MacSummaryTests: FlowTestCase {
         let app = launch(card: 2)
         app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
-        app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Summarise Again", id: AX.Transcript.Menu.summariseAgain)
+        // Inside ⋯'s "AI" submenu since the glass build of 2026-12-19.
+        app.chooseFromPlainMenu(AX.Transcript.moreButton, path: ["AI", "Summarise Again"])
         Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
         Wait.until(app.waitFor(AX.Transcript.title), "label == %@", "Conversation summary", timeout: 30,
                    "The automatic title follows the new summary")

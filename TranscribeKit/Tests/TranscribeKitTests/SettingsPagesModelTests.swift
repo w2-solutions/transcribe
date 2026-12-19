@@ -12,7 +12,7 @@ struct SettingsPagesModelTests {
         #expect(SettingsPagesModel.title(.sharing) == "Sharing")
         #expect(SettingsPagesModel.title(.alwaysOn) == "Always-on")
         #expect(SettingsPagesModel.title(.recording) == "Recording")
-        #expect(SettingsPagesModel.title(.summaries) == "Summaries")
+        #expect(SettingsPagesModel.title(.summaries) == "Summaries & Models")
         #expect(SettingsPagesModel.title(.general) == "General")
         #expect(SettingsPagesModel.title(.about) == "About")
         #expect(SettingsPagesModel.title(.troubleshooting) == "Troubleshooting")
@@ -53,6 +53,26 @@ struct SettingsPagesModelTests {
         #expect(noSync == [.device, .sharing, .alwaysOn, .recording, .models, .summaries, .general, .about])
         let neither = SettingsPagesModel.shownRows(rows, hasSync: false, hasSharing: false).map(\.area)
         #expect(neither == [.device, .alwaysOn, .recording, .models, .summaries, .general, .about])
+    }
+
+    /// Board P-Set-Root: the root's rows by job. Models is a row inside Summaries & Models, not on the root.
+    @Test func theRootsGroupsByJob() {
+        let rows = SettingsOverview.rows(SettingsOverview.Input(platform: .iPhone, appVersion: "0.15.0"))
+        let groups = SettingsPagesModel.phoneGroups(SettingsPagesModel.shownRows(rows, hasSync: true, hasSharing: true))
+        #expect(groups.map(\.heading) == ["Record", "After recording", "Your data", "App"])
+        #expect(groups.map { $0.rows.map(\.area) } == [[.recording, .alwaysOn], [.summaries], [.icloud, .sharing],
+                                                        [.general, .about]])
+        #expect(groups.map { $0.rows.map(\.title) } == [["Recording", "Always-on"], ["Summaries & Models"],
+                                                         ["iCloud", "Sharing"], ["General", "About"]])
+        #expect(!groups.flatMap(\.rows).contains { $0.area == .models || $0.area == .device })
+        // A build without sync or sharing loses the whole "Your data" group; one without sync keeps Sharing.
+        let neither = SettingsPagesModel.phoneGroups(SettingsPagesModel.shownRows(rows, hasSync: false, hasSharing: false))
+        #expect(neither.map(\.heading) == ["Record", "After recording", "App"])
+        let noSync = SettingsPagesModel.phoneGroups(SettingsPagesModel.shownRows(rows, hasSync: false, hasSharing: true))
+        #expect(noSync.map { $0.rows.map(\.area) } == [[.recording, .alwaysOn], [.summaries], [.sharing], [.general, .about]])
+        #expect(SettingsPagesModel.phoneGroups([]).isEmpty)
+        // Every grouped row opens a page the iPhone has.
+        for row in groups.flatMap(\.rows) { #expect(SettingsPagesModel.title(row.area.page) != nil, "\(row.area)") }
     }
 
     @Test func speechModelStatesAsTheBoardWritesThem() {

@@ -77,7 +77,7 @@ targets:
         # Contacts on a person (contact-sharing.md "What ships when"; in Release builds from 2026-12-17): a voice linked
         # to a contact shows its details, read live; nothing readable is stored or synced. From V12 a fingerprint of
         # the linked contact syncs, so the other devices find the same person (contact-sync.md).
-        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, can name a voice from a contact, and helps you invite people to recordings you share. Contact details are read from Contacts each time and never stored. Only a scrambled fingerprint of each linked contact syncs, so your other devices find the same person."
+        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, can name a voice from a contact, and helps you invite people to recordings you share, adding someone new to Contacts when you ask. Contact details are read from Contacts each time and never stored. Only a scrambled fingerprint of each linked contact syncs, so your other devices find the same person."
         # remote-notification: CKSyncEngine fetches when iCloud pushes a change (only while sync is on).
         UIBackgroundModes: [audio, processing, remote-notification]
         # Sharing (schema V9): the system hands an accepted CloudKit share to the app (sharing.md).
@@ -265,7 +265,7 @@ targets:
         NSAudioCaptureUsageDescription: "Transcribe records your Mac's audio, such as calls, with your recordings. It records sound only, never your screen."
         # Contacts on a person on the Mac (V12, contact-sync.md; with the sandbox's addressbook entitlement): asked
         # only at the first Link a Contact… or From Contacts…. Invites on the Mac too since 2026-12-18.
-        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, can name a voice from a contact, and helps you invite people to recordings you share. Contact details are read from Contacts each time and never stored. Only a scrambled fingerprint of each linked contact syncs, so your other devices find the same person."
+        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, can name a voice from a contact, and helps you invite people to recordings you share, adding someone new to Contacts when you ask. Contact details are read from Contacts each time and never stored. Only a scrambled fingerprint of each linked contact syncs, so your other devices find the same person."
         # A recording row dragged inside the app (onto a sidebar tag or Favourites; RecordingDragItem, redesign §3.10).
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: ai.w2solutions.transcribe.recording

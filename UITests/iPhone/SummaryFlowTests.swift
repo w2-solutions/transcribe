@@ -250,6 +250,8 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.value(section, equals: "ready")
         Wait.label(app.waitFor(AX.Transcript.title), equals: Self.aTitle)
         app.waitFor(AX.Transcript.moreButton).press()
+        // Inside ⋯'s "AI" submenu since the glass build of 2026-12-19 (`transcript.menu.ai`).
+        app.waitFor(AX.Transcript.Menu.ai, timeout: 5).press()
         let again = app.waitFor(AX.Transcript.Menu.summariseAgain, timeout: 5)
         Wait.label(again, equals: "Summarise again")
         again.press()
@@ -272,6 +274,7 @@ final class SummaryFlowTests: FlowTestCase {
         // Offered again once it has ended.
         app.waitFor(AX.Transcript.moreButton).press()
         app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
+        app.waitFor(AX.Transcript.Menu.ai, timeout: 5).press()
         XCTAssertTrue(app.element(AX.Transcript.Menu.summariseAgain).waitForExistence(timeout: 5),
                       "Offered again once the remake has ended")
         closeMoreMenu(app)

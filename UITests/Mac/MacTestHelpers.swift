@@ -32,24 +32,38 @@ extension XCUIApplication {
         return byTitle
     }
 
-    /// Opens Settings (⌘,) at a pane of the sidebar window (redesign of 2026-12-16, `settings-redesign.md` "Mac"). The
+    /// Opens Settings (⌘,) at a pane of the sidebar window (the glass build of 2026-12-19, `settings-glass.md`). The
     /// old tab names still work and land on the pane that holds what the tab held: `general`, `recording`,
-    /// `summaries`, `icloud`, `sharing`, `shortcuts`, `claude`, `updates` (→ About, where Check for Updates and the
-    /// automatic checks moved) and `about`; any other name is a pane's raw value (`overview`, `alwaysOn`, `dictation`).
-    /// Clicks the sidebar row `settings.pane.<raw>` and waits for that pane's `settings.screen`.
+    /// `summaries`, `icloud`, `sharing`, `claude`, `updates` (→ About, where Check for Updates and the automatic checks
+    /// moved) and `about`; `shortcuts` is General (the recorders and Reset to Defaults are there; the permissions are
+    /// in Dictation) and `models` is Summaries & Models at its Models segment; any other name is a pane's raw value
+    /// (`overview`, `calls`, `alwaysOn`, `dictation`). Clicks the sidebar row `settings.pane.<raw>` and waits for that
+    /// pane's `settings.screen`.
     @MainActor func openSettings(tab name: String, file: StaticString = #filePath, line: UInt = #line) {
-        let panes = ["updates": "about", "troubleshooting": "about"]
+        let panes = ["updates": "about", "troubleshooting": "about", "shortcuts": "general", "models": "summaries"]
         let pane = panes[name] ?? name
         typeKey(",", modifierFlags: .command)
         waitFor(AX.Settings.sidebarWindow, file: file, line: line)
         waitFor(AX.Settings.pane(pane), file: file, line: line).click()
         waitFor(AX.Settings.screen, file: file, line: line)
-        let titles = ["overview": "Overview", "icloud": "iCloud", "sharing": "Sharing", "claude": "AI apps",
-                      "recording": "Recording", "alwaysOn": "Always-on", "shortcuts": "Shortcuts",
-                      "dictation": "Dictation", "models": "Models", "summaries": "Summaries", "general": "General", "about": "About"]
+        let titles = ["overview": "Overview", "icloud": "iCloud", "sharing": "Sharing", "claude": "AI app access",
+                      "recording": "Recording", "calls": "Calls", "alwaysOn": "Always-on", "dictation": "Dictation",
+                      "summaries": "Summaries & Models", "general": "General", "about": "About"]
         if let title = titles[pane] {
             Wait.value(element(AX.MacSettings.paneTitle), equals: title, file: file, line: line)
         }
+        // Summaries & Models keeps the half it last showed while it stays the pane on screen: choose it.
+        if pane == "summaries" {
+            chooseSummariesSegment(name == "models" ? "models" : "summaries", file: file, line: line)
+        }
+    }
+
+    /// Settings → Summaries & Models: chooses a half with the header's Summaries | Models control
+    /// (`settings.summaries.segment.<raw>`). It clicks the segment whether or not it is the chosen one, and reads
+    /// nothing back: the control is a container, whose value macOS may not publish, so the caller waits for what that
+    /// half shows (`AX.Summaries.models` on Models).
+    @MainActor func chooseSummariesSegment(_ raw: String, file: StaticString = #filePath, line: UInt = #line) {
+        waitFor(AX.MacSettings.summariesSegmentOption(raw), file: file, line: line).click()
     }
 
     /// The text field of the frontmost alert or sheet (its identifier, or the first field in a dialog or sheet).
@@ -121,6 +135,7 @@ extension XCUIApplication {
     @MainActor @discardableResult
     func sidebarTag(named name: String, timeout: TimeInterval = 10,
                     file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        showSearchScopeBar(file: file, line: line)
         waitFor(AX.MacHome.menu("tag"), timeout: timeout, file: file, line: line).click()
         let item = menuItems.matching(NSPredicate(
             format: "label == %@ OR title == %@ OR title ENDSWITH %@", name, name, "  " + name)).firstMatch
@@ -131,6 +146,7 @@ extension XCUIApplication {
     /// The tag names the header's Tag ▾ menu lists, in order (without their emoji), read by opening it and closing
     /// it again with Esc.
     @MainActor func sidebarTagNames() -> [String] {
+        showSearchScopeBar()
         let menu = element(AX.MacHome.menu("tag"))
         guard menu.waitForExistence(timeout: 10) else { return [] }
         menu.click()
@@ -150,7 +166,7 @@ extension XCUIApplication {
     }
 
     /// Mac People: shows People (the header's Recordings | People control) and waits for the first unnamed voice row
-    /// (`people.unnamed.row.0`, under "Unnamed voices · N", which the Mac never folds away).
+    /// (`people.unnamed.row.0`, under "Needs a name · N", which the Mac never folds away).
     @MainActor func openUnnamedVoices(file: StaticString = #filePath, line: UInt = #line) {
         openMacPeople(file: file, line: line)
         waitFor(AX.People.unnamedRow(0), file: file, line: line)
@@ -171,23 +187,37 @@ extension XCUIApplication {
     /// until F2.
     /// The body of a `Menu(primaryAction:)` split button (its `Button` child), which runs the primary action. Its
     /// arrow, the `MenuButton` beside it, opens the menu, and the split button's centre is the line between the two.
+    /// Since the glass build of 2026-12-19 the transcript's Copy is a pair in the toolbar group: `transcript.copyButton`
+    /// is the button itself and `transcript.copyButton.menu` its arrow (`CopyControl(glass:)`); where `<id>.menu`
+    /// exists the element with `menuID` is returned as the body.
     @MainActor func primaryActionButton(_ menuID: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let body = waitFor(menuID, file: file, line: line).buttons.firstMatch
+        let whole = waitFor(menuID, file: file, line: line)
+        if element(menuID + ".menu").exists { return whole }
+        let body = whole.buttons.firstMatch
         XCTAssertTrue(body.waitForExistence(timeout: 5), "\(menuID) has no button", file: file, line: line)
         return body
     }
 
     @MainActor func openPrimaryActionMenu(_ menuID: String, file: StaticString = #filePath, line: UInt = #line) {
-        let arrow = waitFor(menuID, file: file, line: line).menuButtons.firstMatch
+        // The glass toolbar's split pair: the arrow is an element of its own (`<id>.menu`).
+        waitFor(menuID, file: file, line: line)
+        let pairArrow = element(menuID + ".menu")
+        if pairArrow.exists {
+            pairArrow.click()
+            return
+        }
+        let arrow = element(menuID).menuButtons.firstMatch
         XCTAssertTrue(arrow.waitForExistence(timeout: 5), "\(menuID) has no menu arrow", file: file, line: line)
         arrow.click()
     }
 
-    /// Opens the record menu (pick a source, Import Audio…, Always-On Listening…): the record key's right-click menu
-    /// (`mac.home.recordControl`, the home of 2026-12-16). The capsule's source words (`mac.home.source`) open the same
-    /// menu with a click when Mac audio is offered. A click on the key itself records.
+    /// Opens the record menu (with Mac audio the three verbs "Record Mic and Mac Audio", "Record Microphone Only" and
+    /// "Record Mac Audio Only", `mac.toolbar.record.source.<raw>`; then Import Audio… and Always-On Listening…): a
+    /// click on the Record capsule's chevron in the top bar (`mac.home.source`, label "Record From", value the source;
+    /// glass build of 2026-12-19). The capsule has no right-click menu any more. A click on "Record" itself
+    /// (`mac.home.recordControl`) records.
     @MainActor func openRecordMenu(file: StaticString = #filePath, line: UInt = #line) {
-        waitFor(AX.MacHome.recordControl, file: file, line: line).rightClick()
+        waitFor(AX.MacHome.source, file: file, line: line).click()
     }
 
     /// Opens the record key's menu (`openRecordMenu()`) and chooses an item by identifier or title.
@@ -347,6 +377,7 @@ extension XCUIApplication {
     /// identifier (`mac.home.menu.<name>.<item>`) or title.
     @MainActor func chooseFromHeaderMenu(_ menu: String, item title: String, id itemID: String? = nil,
                                          file: StaticString = #filePath, line: UInt = #line) {
+        showSearchScopeBar(file: file, line: line)
         waitFor(AX.MacHome.menu(menu), file: file, line: line).click()
         chooseMenuItem(title, id: itemID, file: file, line: line)
     }
@@ -356,6 +387,65 @@ extension XCUIApplication {
     @MainActor func openManageTags(file: StaticString = #filePath, line: UInt = #line) {
         chooseFromHeaderMenu("tag", item: "Manage Tags…", id: AX.MacHome.menuItem("tag", "manage"), file: file, line: line)
         waitFor(AX.Tags.sheet, file: file, line: line)
+    }
+}
+
+// MARK: The glass build of 2026-12-19 (`mac-shell-glass.md`, `recording-in-place.md`, `transcript-redesign.md` "Glass
+// build"). Written without a compiler; never run.
+
+extension XCUIApplication {
+    /// Shows the scope bar under the top bar (`mac.shell.scopeBar`: the Person, Tag, When and From menus,
+    /// `mac.home.menu.<slug>`), which is drawn only while searching: a click in the search field (`mac.home.search`)
+    /// gives it the focus. Does nothing when a menu already shows (the search holds words or a choice).
+    @MainActor func showSearchScopeBar(file: StaticString = #filePath, line: UInt = #line) {
+        if element(AX.MacHome.menu("tag")).exists { return }
+        waitFor(AX.MacHome.search, timeout: 15, file: file, line: line).click()
+        waitFor(AX.MacHome.menu("tag"), file: file, line: line)
+    }
+
+    /// Shows the transcript inspector's Info tab (`inspector.tab.info`), where the people chips
+    /// (`transcript.chip.<i>`), the space, the tags and "Shared with" are while the inspector is drawn (it is open by
+    /// default). Does nothing when there is no Info tab: the inspector is closed or does not fit, and the transcript's
+    /// own column then holds them as before; a shared copy's inspector has no Info tab either.
+    @MainActor func showTranscriptInfo(timeout: TimeInterval = 5) {
+        let tab = element(AX.Inspector.tab("info"))
+        if tab.waitForExistence(timeout: timeout), tab.isHittable { tab.click() }
+    }
+
+    /// Shows the transcript inspector's Summary tab (`inspector.tab.summary`), where the Summary card is while the
+    /// inspector is drawn. Does nothing when there is no such tab (the column then holds the card).
+    @MainActor func showTranscriptSummary(timeout: TimeInterval = 5) {
+        let tab = element(AX.Inspector.tab("summary"))
+        if tab.waitForExistence(timeout: timeout), tab.isHittable { tab.click() }
+    }
+
+    /// Opens a plain `Menu` with a click and walks a path through its submenus (the transcript's ⋯ → "AI" →
+    /// "Summarise Again"), as `contextMenu(on:choose:)` does for a context menu.
+    @MainActor func chooseFromPlainMenu(_ menuID: String, path: [String],
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        waitFor(menuID, file: file, line: line).click()
+        for (i, title) in path.enumerated() {
+            let item = openMenuItem(matching: NSPredicate(format: "identifier == %@ OR title == %@ OR label == %@",
+                                                          title, title, title))
+            XCTAssertTrue(item.exists, "No menu item “\(title)”", file: file, line: line)
+            if i < path.count - 1 { item.hover() }
+            item.click()
+        }
+    }
+
+    /// Waits for the running recording in the main window's detail pane (`recording.screen`; a start from inside the
+    /// app: ⌘N, the Record capsule, its menu, the Record menu). A start from a shortcut, the menu bar item or a call
+    /// prompt still opens the Recording window (`mac.recordingWindow`).
+    @MainActor @discardableResult
+    func waitForRecordingPane(timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        waitFor(AX.Recording.screen, timeout: timeout, file: file, line: line)
+    }
+
+    /// The pane's "Pop Out": the recording moves to the small Recording window (`mac.recordingWindow`), which has the
+    /// Hide button (`recording.minimiseButton`) the pane has not.
+    @MainActor func popOutRecording(file: StaticString = #filePath, line: UInt = #line) {
+        waitFor(AX.RecordingPane.popOut, file: file, line: line).click()
+        waitFor(AX.Mac.recordingWindow, file: file, line: line)
     }
 }
 

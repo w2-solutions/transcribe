@@ -62,14 +62,34 @@ enum MacSettingsTab: String, CaseIterable, Hashable {
 /// (Always-on has a pane of its own, but lives in the Recording tab). The tab is remembered while the app runs only;
 /// the sidebar window also stores the last pane per Mac (`AppSettings.macSettingsPane`) and opens there the first time
 /// in a run unless something chose a pane first (`restoreIfNeeded`).
+///
+/// Glass build (2026-12-19, `settings-glass.md`): the sidebar has 11 entries. `pane` maps `.shortcuts` to `.general`
+/// and `.models` to `.summaries` as it is set, and `summariesSegment` says which half of Summaries & Models shows, so
+/// `show(.models)`, `tab = .shortcuts` and every launch route land on a shown pane.
 @MainActor @Observable
 final class MacSettingsNavigator {
     var tab: MacSettingsTab = .general {
         didSet { pane = MacSettingsPane(tab) }
     }
     var pane: MacSettingsPane = .overview {
-        didSet { paneChosen = true }
+        didSet {
+            paneChosen = true
+            // The glass build (2026-12-19): Shortcuts shows inside General and Models is a segment of Summaries &
+            // Models, so `pane` only ever rests on one of the sidebar's 11 (`SettingsPanes.shown`). The segment is set
+            // first, from the pane that was asked for; the flag keeps the mapped assignment from choosing it again.
+            guard !isMappingPane else { return }
+            if let segment = SettingsPanes.segment(for: pane) { summariesSegment = segment }
+            let shown = SettingsPanes.shown(pane)
+            if shown != pane {
+                isMappingPane = true
+                pane = shown
+                isMappingPane = false
+            }
+        }
     }
+    /// Which half of Summaries & Models shows: `show(.models)`, the Models page and the pane's own control set it.
+    var summariesSegment: SummariesSegment = .summaries
+    @ObservationIgnored private var isMappingPane = false
     /// The person whose detail the Sharing tab or pane shows (pushed on its own stack); nil = the Sharing page.
     var sharePerson: UUID?
     /// Something chose a pane this run (a caller, the sidebar, or the restore itself).
@@ -111,15 +131,15 @@ extension MacSettingsPane {
 }
 
 extension MacSettingsTab {
-    /// The tab of the tabbed window that holds a pane's controls: Always-on is in Recording, Dictation in Shortcuts,
-    /// Overview opens General.
+    /// The tab of the tabbed window that holds a pane's controls: Always-on and Calls are in Recording, Dictation in
+    /// Shortcuts, Overview opens General.
     init(_ pane: MacSettingsPane) {
         switch pane {
         case .overview, .general: self = .general
         case .iCloud: self = .icloud
         case .sharing: self = .sharing
         case .claude: self = .claude
-        case .recording, .alwaysOn: self = .recording
+        case .recording, .alwaysOn, .calls: self = .recording
         case .shortcuts, .dictation: self = .shortcuts
         case .models, .summaries: self = .summaries
         case .about: self = .about

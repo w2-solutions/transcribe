@@ -10,7 +10,7 @@ import TranscribeCore
 // the mac app") the kinds sit on a row of their own that fits an iPhone 15 without scrolling, each reading what is
 // chosen (`valueTitle`), with the chips on a row under them. Pure.
 
-/// One kind's menu in the filter line: "Space ▾", "Person ▾", "Tag ▾", "When ▾", "Whose ▾".
+/// One kind's menu in the filter line: "Space ▾", "Person ▾", "Tag ▾", "When ▾", "From ▾".
 public struct SearchFilterMenu: Identifiable, Equatable, Sendable {
     public enum Entries: Equatable, Sendable {
         /// Toggles, one per space, person, tag or Whose choice (Whose is a choice of one).
@@ -21,7 +21,7 @@ public struct SearchFilterMenu: Identifiable, Equatable, Sendable {
     }
 
     public var kind: SearchTabFilter.Kind
-    /// "Space", "Person", "Tag", "When", "Whose" (the Mac's menu names; Space is the iPhone's own).
+    /// "Space", "Person", "Tag", "When", "From" (the Mac's menu names; Space is the iPhone's own).
     public var title: String
     public var entries: Entries
     /// How many of this kind's filters are on (Whose: 0 or 1; When: a date and a time of day make 2).

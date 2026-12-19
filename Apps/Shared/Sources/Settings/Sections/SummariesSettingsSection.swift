@@ -3,11 +3,12 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Summaries on the Mac (`summaries-ui.md` "Decisions: Settings → Summaries"; since 2026-12-18 apart from
-/// the models, `model-providers-ui.md` "Models and Summaries"), top to bottom: "Summarise recordings automatically",
-/// "Suggest tags" and "Suggest a space" with their note; "Summary instructions": "Uses" (the first ready model, opening
-/// Models) and "What to put in a summary", Default or Custom with Edit… (`SummaryInstructionsSheet`); the footnote.
-/// The iPhone's page is `SummariesPhonePage`.
+/// Settings → Summaries & Models → Summaries on the Mac (`summaries-ui.md` "Decisions: Settings → Summaries"; board
+/// S-Mac-Summaries, glass build of 2026-12-19, `model-providers-ui.md` "Glass build"), top to bottom: one card with
+/// "Summarise recordings automatically", "Suggest tags" and "Suggest a space", each with a line under it, and "Made
+/// by" (the first ready model, with "Models…" opening the model list); their note; "Summary instructions": "What to
+/// put in a summary", Default or Custom with Edit… (`SummaryInstructionsSheet`); the footnote. The iPhone's page is
+/// `SummariesPhonePage`.
 ///
 /// Turning the switch off never deletes a summary. The switch is disabled on a device that cannot run Apple's model
 /// (the "Sync audio" precedent). While the list holds only Apple's model the footnote is Apple's ("nothing is sent
@@ -17,6 +18,7 @@ struct SummariesSettingsSection: View {
     var onOpenModels: (() -> Void)? = nil
 
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.settingsSectionHeaderHidden) private var headerHidden
     @State private var editingInstructions = false
 
     private let copy = SummaryCopy()
@@ -36,28 +38,31 @@ struct SummariesSettingsSection: View {
         let ineligible = providers.onDevice.availability() == .unavailable(.deviceNotEligible)
         return TimelineView(.periodic(from: .now, by: 60)) { _ in
             let model = ranking.presentation(opener: env.summaries?.opener)
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsSectionHeader(SummaryCopy.settingsTitle)
-                SettingsCard {
-                    ToggleRow(systemImage: "text.append", tint: .accent, title: SummaryCopy.autoSwitch,
-                              isOn: $settings.autoSummaries, isEnabled: !ineligible)
-                        .accessibilityIdentifier(AX.Summaries.auto)
-                    ToggleRow(systemImage: "tag", tint: .neutral, title: SummaryCopy.suggestTagsSwitch,
-                              isOn: $settings.suggestTags)
-                        .accessibilityIdentifier(AX.Summaries.suggestTags)
-                    ToggleRow(systemImage: "square.stack", tint: .neutral, title: SummaryCopy.suggestSpace,
-                              isOn: $settings.suggestSpace)
-                        .accessibilityIdentifier(AX.Summaries.suggestSpace)
+            VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+                // Board S-Mac-Summaries: the pane (or page) is titled "Summaries & Models", so the section's own
+                // heading says what this card is about; hidden where the caller asks (`settingsSectionHeaderHidden`).
+                if !headerHidden {
+                    SectionHeading(Self.afterEachHeading, style: .list)
                 }
-                SettingsFootnote(SummaryCopy.suggestTagsNote)
-                    .padding(.top, 6)
-                    .accessibilityIdentifier(AX.Summaries.suggestTagsNote)
+                ListCard {
+                    SettingsListToggle(title: SummaryCopy.autoSwitch, isOn: $settings.autoSummaries,
+                                       isEnabled: !ineligible, subtitle: Self.autoDetail)
+                        .accessibilityIdentifier(AX.Summaries.auto)
+                    SettingsListToggle(title: SummaryCopy.suggestTagsSwitch, isOn: $settings.suggestTags,
+                                       subtitle: Self.suggestTagsDetail)
+                        .accessibilityIdentifier(AX.Summaries.suggestTags)
+                    SettingsListToggle(title: SummaryCopy.suggestSpace, isOn: $settings.suggestSpace,
+                                       subtitle: Self.suggestSpaceDetail)
+                        .accessibilityIdentifier(AX.Summaries.suggestSpace)
+                    #if os(macOS)
+                    madeByRow(model)
+                    #endif
+                }
+                ListFootnote(SummaryCopy.suggestTagsNote, id: AX.Summaries.suggestTagsNote)
                 #if os(macOS)
-                instructions(ranking, model: model)
+                instructions(ranking)
                 #endif
-                SettingsFootnote(footnote(model, ineligible: ineligible))
-                    .padding(.top, 8)
-                    .accessibilityIdentifier(AX.Summaries.footnote)
+                ListFootnote(footnote(model, ineligible: ineligible), id: AX.Summaries.footnote)
             }
         }
         .accessibilityElement(children: .contain)
@@ -78,33 +83,45 @@ struct SummariesSettingsSection: View {
         return ineligible ? copy.ineligibleFootnote : copy.footnote
     }
 
-    /// "Summary instructions" with "All your devices": the model summaries use now (opening Models), then the
-    /// instructions with Edit….
-    @ViewBuilder
-    private func instructions(_ ranking: ModelRanking, model: ModelListPresentation) -> some View {
-        ModelsHeading(title: SummaryCopy.instructionsHeader, showsScope: true)
-        SettingsCard {
-            HStack(spacing: 8) {
-                ValueRow(systemImage: "cpu", tint: .neutral, title: SummaryCopy.summariesUses,
-                         value: model.firstReady, accessory: .none)
-                if let onOpenModels {
-                    Button(SummaryCopy.modelsTitle + "…", action: onOpenModels)
-                        .padding(.trailing, ModelListCard.inset)
-                        .accessibilityIdentifier(AX.Summaries.usesOpen)
-                }
+    // MARK: Board S-Mac-Summaries (glass build of 2026-12-19)
+
+    static let afterEachHeading = "After each recording"
+    static let autoDetail = "A title, an overview, key points, decisions and action items."
+    static let suggestTagsDetail = "Adds up to 2 of your tags that fit, if the recording has none."
+    static let suggestSpaceDetail = "When no rule files a new recording, files it in the space that fits its summary. You can always move it."
+    static let madeByHeading = "Made by"
+    static let madeByDetail = "The first model in your list that’s ready."
+
+    #if os(macOS)
+    /// "Made by": the model summaries use now, with "Models…" at its right (opening the model list).
+    private func madeByRow(_ model: ModelListPresentation) -> some View {
+        HStack(spacing: SettingsListMetrics.spacing) {
+            SettingsListRow(Self.madeByHeading, subtitle: Self.madeByDetail, value: model.firstReady)
+            if let onOpenModels {
+                Button(SummaryCopy.modelsTitle + "…", action: onOpenModels)
+                    .buttonStyle(SettingsPillButtonStyle())
+                    .accessibilityIdentifier(AX.Summaries.usesOpen)
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(AX.Summaries.uses)
-            HStack(spacing: 8) {
-                ValueRow(systemImage: "text.badge.star", tint: .neutral, title: SummaryCopy.instructionsRow,
-                         value: instructionsValue(ranking), accessory: .none)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Summaries.uses)
+    }
+
+    /// "Summary instructions" with "All your devices": "What to put in a summary", Default or Custom, with Edit….
+    @ViewBuilder
+    private func instructions(_ ranking: ModelRanking) -> some View {
+        ModelsHeading(title: SummaryCopy.instructionsHeader, showsScope: true)
+        ListCard {
+            HStack(spacing: SettingsListMetrics.spacing) {
+                SettingsListRow(SummaryCopy.instructionsRow, value: instructionsValue(ranking))
                     .accessibilityIdentifier(AX.Summaries.instructionsRow)
                 Button(copy.editInstructions) { editingInstructions = true }
-                    .padding(.trailing, ModelListCard.inset)
+                    .buttonStyle(SettingsPillButtonStyle())
                     .accessibilityIdentifier(AX.Summaries.instructionsEdit)
             }
         }
     }
+    #endif
 }
 
 /// Settings → Models on the Mac (2026-12-18, Liam: model selection apart from summaries; `model-providers-ui.md`
@@ -138,7 +155,7 @@ struct ModelsSettingsSection: View {
         return TimelineView(.periodic(from: .now, by: 60)) { _ in
             // Each minute, so "seen 2 minutes ago" keeps up.
             let model = ranking.presentation(opener: env.summaries?.opener)
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
                 ModelsHeading(title: SummaryCopy.providersHeader)
                 ProvidersCard(hosted: providers.hosted, model: model, editingKey: $editingKey)
                 ModelsHeading(title: SummaryCopy.orderHeader, showsScope: true)
@@ -172,7 +189,8 @@ struct ModelsSettingsSection: View {
 }
 
 /// A heading in the board's case (S-Mac-Summaries), with "All your devices" (or "This Mac" with sync off) at the right
-/// of the ones that hold synced choices.
+/// of the ones that hold synced choices. It adds no space of its own: the page's 10 pt spacing sets it from the card
+/// above and the card under it, as on every other pane.
 private struct ModelsHeading: View {
     let title: String
     var showsScope = false
@@ -184,8 +202,6 @@ private struct ModelsHeading: View {
         SectionHeading(title,
                        trailing: showsScope ? SettingsPagesModel.modelsScope(syncOn: syncOn, platform: .current) : nil,
                        style: .list)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
     }
 }
 
@@ -223,27 +239,27 @@ extension ModelListCard.Actions {
 /// The notes under the model list, top to bottom: "Loading your list from iCloud…" while it can't be edited, the amber
 /// "Your model list is full…" after a refused edit, the list note (what the order means and how to change it), the
 /// removed note, the sync-off note and, on the Mac, what a model server receives (the presentation leaves that one out
-/// on the iPhone).
+/// on the iPhone). Drawn as the redesign's footnotes (`ListFootnote`: 12 pt, inset 4), as under every other card.
 struct ModelListNotes: View {
     let model: ModelListPresentation
     let listFull: Bool
 
     var body: some View {
         if let loading = model.loadingNote {
-            SettingsFootnote(loading).accessibilityIdentifier(AX.Summaries.listLoading)
+            ListFootnote(loading, id: AX.Summaries.listLoading)
         }
         if listFull {
-            AmberNote(text: SummaryCopy.listFull).accessibilityIdentifier(AX.Summaries.listFull)
+            AmberNote(text: SummaryCopy.listFull, inset: 4).accessibilityIdentifier(AX.Summaries.listFull)
         }
-        SettingsFootnote(model.listNote).accessibilityIdentifier(AX.Summaries.listNote)
+        ListFootnote(model.listNote, id: AX.Summaries.listNote)
         if let removed = model.removedNote {
-            SettingsFootnote(removed).accessibilityIdentifier(AX.Summaries.removedNote)
+            ListFootnote(removed, id: AX.Summaries.removedNote)
         }
         if let off = model.syncOffNote {
-            SettingsFootnote(off).accessibilityIdentifier(AX.Summaries.syncOffNote)
+            ListFootnote(off, id: AX.Summaries.syncOffNote)
         }
         if let server = model.serverNote {
-            SettingsFootnote(server).accessibilityIdentifier(AX.Summaries.serverNote)
+            ListFootnote(server, id: AX.Summaries.serverNote)
         }
     }
 }

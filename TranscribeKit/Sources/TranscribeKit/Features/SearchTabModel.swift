@@ -91,7 +91,7 @@ public struct SearchTabSection: Identifiable, Equatable, Sendable {
     }
 
     public var kind: Kind
-    /// "Spaces", "People", "Tags", "When", "Whose".
+    /// "Spaces", "People", "Tags", "When", "From".
     public var title: String
     public var pills: [SearchPill]
     /// People beyond the first few, behind a "More" pill (empty: no More).
@@ -274,7 +274,7 @@ public enum SearchTabModel {
     static func whosePill(_ whose: WhoseFilter, query: SearchTabQuery) -> SearchPill {
         let f = SearchTabFilter.whose(whose)
         return SearchPill(id: "whose.\(whose.slug)", title: whose.title, action: .toggle(f),
-                          isSelected: query.whose == whose, accessibilityLabel: "Whose, \(whose.title)")
+                          isSelected: query.whose == whose, accessibilityLabel: "\(SearchTabCopy.whose), \(whose.title)")
     }
 
     /// Today, Yesterday, Last 7 days, Last 30 days, Month ▾, Time of day ▾, Custom range….

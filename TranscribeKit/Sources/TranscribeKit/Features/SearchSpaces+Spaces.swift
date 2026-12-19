@@ -60,7 +60,7 @@ public struct SearchTabChip: Identifiable, Hashable, Sendable {
     public var filter: SearchTabFilter
     /// "Work", "Karan", "💼 Clients", "Yesterday", "Morning", "Mine".
     public var label: String
-    /// "Space, Work", "Person, Karan", "Shared by, Sam", "Whose, Shared with me".
+    /// "Space, Work", "Person, Karan", "Shared by, Sam", "From, Shared with me".
     public var accessibilityLabel: String
     /// A person's (or a sender's) colour slot.
     public var slot: Int?
@@ -202,7 +202,7 @@ public struct SearchTabQuery: Equatable, Sendable {
         out += libraryChips[afterPeople...]
         if whose != .all {
             out.append(SearchTabChip(filter: .whose(whose), label: whose.title,
-                                     accessibilityLabel: "Whose, \(whose.title)"))
+                                     accessibilityLabel: "\(SearchTabCopy.whose), \(whose.title)"))
         }
         return out
     }
@@ -347,7 +347,9 @@ public enum SearchTabCopy {
     public static let people = "People"
     public static let tags = "Tags"
     public static let when = "When"
-    public static let whose = "Whose"
+    /// The Mine / Shared with me filter's name: "From" (it was "Whose" until the glass build of 2026-12-19; the ids
+    /// and the enum keep `whose`).
+    public static let whose = "From"
     public static let person = "Person"
     public static let tag = "Tag"
     public static let manageTags = "Manage tags…"

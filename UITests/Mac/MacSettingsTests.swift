@@ -1,10 +1,13 @@
 import XCTest
 
 /// The Settings window (⌘, and the home header's gear), with the sidebar of the redesign of 2026-12-16
-/// (`settings-redesign.md` "Mac"; ported in tranche 3.3a): eleven panes (Overview, iCloud, Sharing, Claude, Recording,
-/// Always-on, Shortcuts, Dictation, Summaries, General, About), one at a time, `settings.screen` on each. There is no
-/// Updates pane: Check for Updates and the automatic checks are in About. Links in the app land on the right pane:
-/// the footer's status line opens iCloud (`MacSyncTests`), Shortcuts… opens Shortcuts (`MacShortcutsTests`).
+/// (`settings-redesign.md` "Mac"; ported in tranche 3.3a) as the glass build of 2026-12-19 groups it
+/// (`settings-glass.md`): eleven panes (Overview, Recording, Calls, Always-on, Dictation, Summaries & Models, iCloud,
+/// Sharing, AI app access, General, About), one at a time, `settings.screen` on each. There is no Updates pane (Check
+/// for Updates and the automatic checks are in About), no Shortcuts pane (General holds the shortcuts) and no Models
+/// pane (a segment of Summaries & Models). Links in the app land on the right pane: the footer's status line opens
+/// iCloud (`MacSyncTests`), Shortcuts… opens General (`MacShortcutsTests`). Updated for the glass build without a
+/// compiler; not run.
 final class MacSettingsTests: FlowTestCase {
     /// Every pane holds its sections, and nothing of another pane.
     @MainActor func testEveryTabHoldsItsSections() {
@@ -43,8 +46,13 @@ final class MacSettingsTests: FlowTestCase {
         app.openSettings(tab: "icloud")
         app.waitFor(AX.Sync.master)
 
+        // The shortcuts are part of General since the glass build (`openSettings` maps the old name).
         app.openSettings(tab: "shortcuts")
-        app.waitFor(AX.Shortcuts.section)
+        app.scrollTo(AX.Shortcuts.section)
+        XCTAssertFalse(app.element(AX.Settings.pane("shortcuts")).exists, "No Shortcuts pane")
+
+        app.openSettings(tab: "calls")
+        app.waitFor(AX.CallPrompt.setting)
 
         app.openSettings(tab: "claude")
         app.waitFor(AX.Claude.master)
@@ -122,7 +130,7 @@ final class MacSettingsTests: FlowTestCase {
     @MainActor func testModelsPane() {
         let app = UITestApp.launch(seed: "library", route: "settings:models")
         app.waitFor(AX.Settings.sidebarWindow, timeout: 20)
-        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Models")
+        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Summaries & Models")
         app.waitFor(AX.Models.providers, timeout: 20)
         app.waitFor(AX.Models.provider("apple"))
         app.waitFor(AX.Models.provider("servers"))
@@ -146,7 +154,7 @@ final class MacSettingsTests: FlowTestCase {
     @MainActor func testSummariesTab() {
         let app = UITestApp.launch(seed: "library", route: "settings:summaries")
         app.waitFor(AX.Settings.sidebarWindow, timeout: 20)
-        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Summaries")
+        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Summaries & Models")
         let auto = app.waitFor(AX.Summaries.auto, timeout: 20)
         Wait.switchState(auto, on: true)
         XCTAssertFalse(app.element(AX.Summaries.models).exists, "The model list is on Models")
@@ -156,8 +164,11 @@ final class MacSettingsTests: FlowTestCase {
         Wait.switchState(auto, on: false)
         auto.flipSwitch()
         Wait.switchState(auto, on: true)
+        // Models… switches to the pane's other half (the title stays).
         app.scrollTo(AX.Summaries.usesOpen).click()
-        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Models")
+        app.waitFor(AX.Summaries.models)
+        app.waitForGone(AX.Summaries.auto)
+        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Summaries & Models")
     }
 
     /// Add Model → Add a Server Address…: an address off this Mac is refused with the error under the field, and the

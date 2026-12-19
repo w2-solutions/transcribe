@@ -69,6 +69,13 @@ public final class AppSettings {
         static let claudeReadsNoSpace = "settings.claudeReadsNoSpace"
         static let macSettingsPane = "settings.macSettingsPane"
         static let peopleUnnamedCollapsed = "people.unnamedCollapsed"
+        // The glass build of 2026-12-19 (`redesign-skeleton.md` "Glass build names"): per device, never synced, each
+        // behind `fakeKeyPrefix`.
+        static let namingCoachDone = "coach.namingDone"
+        static let firstAutoLabelSeen = "coach.firstAutoLabelSeen"
+        static let macInspectorOpen = "mac.inspectorOpen"
+        static let macInspectorTab = "mac.inspectorTab"
+        static let macSidebarHidden = "mac.sidebarHidden"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -97,7 +104,7 @@ public final class AppSettings {
     public var appearance: AppearanceSetting { didSet { defaults.set(appearance.rawValue, forKey: Key.appearance) } }  // default .system
     /// The width of the Mac home's list, set by dragging its divider (`MacListDivider`). Per Mac, never synced.
     public var macListWidth: CGFloat { didSet { defaults.set(Double(macListWidth), forKey: Key.macListWidth) } }
-    public static let macListWidthDefault: CGFloat = 352
+    public static let macListWidthDefault: CGFloat = 320
     /// "Tag icons" (Settings → General): tags drawn with their emoji, or with SF Symbols (`TagSymbol`). Per device,
     /// never synced; drawing only, so the emoji stays in the tag's name. Default `.emoji`.
     public var tagIconStyle: TagIconStyle { didSet { defaults.set(tagIconStyle.rawValue, forKey: Key.tagIcons) } }
@@ -267,6 +274,34 @@ public final class AppSettings {
         didSet { defaults.set(macSettingsPane, forKey: fakeKeyPrefix + Key.macSettingsPane) }
     }
 
+    // MARK: The glass build of 2026-12-19 (per device, never synced, each behind `fakeKeyPrefix`)
+
+    /// The one-time "Who’s speaking?" prompt is over on this device (`NamingCoach`): set by the first naming save
+    /// anywhere, and by Not now. Default false.
+    public var namingCoachDone: Bool {
+        didSet { defaults.set(namingCoachDone, forKey: fakeKeyPrefix + Key.namingCoachDone) }
+    }
+    /// The line "Recognised Karan automatically." has been shown once on this device (`NamingCoach.recognisedLine`).
+    /// Default false.
+    public var firstAutoLabelSeen: Bool {
+        didSet { defaults.set(firstAutoLabelSeen, forKey: fakeKeyPrefix + Key.firstAutoLabelSeen) }
+    }
+    /// The Mac transcript's inspector is open (`TranscriptInspectorState.isOpen`). Per Mac; default true.
+    public var macInspectorOpen: Bool {
+        didSet { defaults.set(macInspectorOpen, forKey: fakeKeyPrefix + Key.macInspectorOpen) }
+    }
+    public static let defaultMacInspectorOpen = true
+    /// The inspector's tab shown last (`TranscriptInspectorTab.rawValue`; read through
+    /// `TranscriptInspectorState(isOpen:tabRaw:)`). Per Mac; default "summary".
+    public var macInspectorTab: String {
+        didSet { defaults.set(macInspectorTab, forKey: fakeKeyPrefix + Key.macInspectorTab) }
+    }
+    public static let defaultMacInspectorTab = "summary"
+    /// The Mac window's sidebar is hidden (View → Hide Sidebar). Per Mac; default false.
+    public var macSidebarHidden: Bool {
+        didSet { defaults.set(macSidebarHidden, forKey: fakeKeyPrefix + Key.macSidebarHidden) }
+    }
+
     /// The kept answer for a server app kind (D23): `ask` when there is none, or one this build does not know.
     public func serverAppAnswer(_ kind: ServerKind) -> ServerAppAnswer {
         serverApps[kind.rawValue].flatMap(ServerAppAnswer.init(rawValue:)) ?? .ask
@@ -396,6 +431,12 @@ public final class AppSettings {
             ?? Self.defaultClaudeReadsNoSpace
         macSettingsPane = defaults.string(forKey: fakeKeyPrefix + Key.macSettingsPane)
         peopleUnnamedCollapsed = defaults.object(forKey: Key.peopleUnnamedCollapsed) as? Bool ?? false
+        namingCoachDone = defaults.object(forKey: fakeKeyPrefix + Key.namingCoachDone) as? Bool ?? false
+        firstAutoLabelSeen = defaults.object(forKey: fakeKeyPrefix + Key.firstAutoLabelSeen) as? Bool ?? false
+        macInspectorOpen = defaults.object(forKey: fakeKeyPrefix + Key.macInspectorOpen) as? Bool
+            ?? Self.defaultMacInspectorOpen
+        macInspectorTab = defaults.string(forKey: fakeKeyPrefix + Key.macInspectorTab) ?? Self.defaultMacInspectorTab
+        macSidebarHidden = defaults.object(forKey: fakeKeyPrefix + Key.macSidebarHidden) as? Bool ?? false
     }
 
     /// What a new recording captures here: the chosen source when this engine can record Mac audio, else the

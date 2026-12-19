@@ -190,7 +190,7 @@ struct MacPeopleModelTests {
 
     @Test func emptyTexts() {
         #expect(M.emptyText(spaceName: nil, query: "")
-            == "No voices yet. Name a speaker in any transcript and Transcribe will recognise them next time.")
+            == "No people yet. Name a speaker in any transcript and Transcribe will recognise them next time.")
         #expect(M.emptyText(spaceName: "Work", query: "") == "No one in Work yet.")
         #expect(M.emptyText(spaceName: "Work", query: " kar ") == "No people match \u{201C}kar\u{201D}.")
     }

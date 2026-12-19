@@ -18,14 +18,14 @@ final class MacPeopleRedesignTests: FlowTestCase {
     /// The board's left column: the unnamed card, the voices with "You" first, Sharing With; nothing selected.
     @MainActor func testTheListShowsTheBoardsSections() {
         let app = launchPeople()
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 3")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 3")
         Wait.value(app.waitFor(AX.People.unnamedRow(0)), equals: "Priya?")
         Wait.value(app.waitFor(AX.People.unnamedRow(1)), equals: "Speaker 4")
         Wait.value(app.waitFor(AX.People.unnamedRow(2)), equals: "Speaker 3")
         Wait.check(app.waitFor(AX.People.unnamedRow(0)), "the spoken label") { $0.label.contains("Today · 27 min recording") }
         XCTAssertFalse(app.element(AX.People.unnamedShowAll).exists, "Three voices need no Show all")
 
-        Wait.value(app.waitFor(AX.People.voices), equals: "Voices")
+        Wait.value(app.waitFor(AX.People.voices), equals: "People")
         Wait.value(app.waitFor(AX.People.voice(0)), equals: "Liam")
         Wait.check(app.waitFor(AX.People.voice(0)), "the spoken label") { $0.label.contains("you") }
         Wait.value(app.waitFor(AX.People.voice(1)), equals: "Karan")
@@ -56,7 +56,7 @@ final class MacPeopleRedesignTests: FlowTestCase {
         Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 4")
         app.element(AX.NameSpeaker.closeButton).click()
         app.waitForGone(AX.NameSpeaker.sheet)
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 3")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 3")
     }
 
     /// Discard Voice from the row's context menu: the voice leaves the list, the toast offers Undo, and Undo puts it
@@ -64,11 +64,11 @@ final class MacPeopleRedesignTests: FlowTestCase {
     @MainActor func testDiscardFromTheMenuAndUndo() {
         let app = launchPeople()
         app.contextMenu(on: app.waitFor(AX.People.unnamedRow(2)), choose: ["Discard Voice"])
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 2")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 2")
         Wait.value(app.waitFor(AX.People.discardToastText), equals: "Discarded \u{201C}Speaker 3\u{201D}")
 
         app.waitFor(AX.People.discardUndo).click()
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 3")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 3")
         app.waitForGone(AX.People.discardToast)
         Wait.value(app.waitFor(AX.People.unnamedRow(2)), equals: "Speaker 3")
     }
@@ -85,7 +85,7 @@ final class MacPeopleRedesignTests: FlowTestCase {
         Wait.label(app.waitFor(AX.People.MacUnnamed.source), contains: "Weekly sync")
 
         app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 2")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 2")
         Wait.value(app.waitFor(AX.People.MacUnnamed.title), equals: "Speaker 3")
         app.waitFor(AX.People.discardToast)
     }
@@ -100,7 +100,7 @@ final class MacPeopleRedesignTests: FlowTestCase {
         app.waitForGone(AX.NameSpeaker.sheet)
 
         app.waitFor(AX.People.MacUnnamed.discard).click()
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 2")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 2")
         Wait.value(app.waitFor(AX.People.unnamedRow(0)), equals: "Speaker 4")
     }
 
@@ -109,13 +109,13 @@ final class MacPeopleRedesignTests: FlowTestCase {
     @MainActor func testASpaceScopesTheList() {
         let app = launchPeople()
         app.waitFor(AX.Spaces.switcherItem("work")).click()
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 1")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 1")
         Wait.value(app.waitFor(AX.People.unnamedRow(0)), equals: "Speaker 4")
         app.waitForGone(AX.People.sharingWith(0))
         XCTAssertFalse(app.element(AX.People.voice(4)).exists, "Sam is in Renovation, not Work")
 
         app.waitFor(AX.Spaces.switcherAll).click()
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 3")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 3")
     }
 
     /// A name under Shared With You shows that sender's copies alone (2026-12-17, Liam; `search-tab.md` "Shared by one

@@ -26,9 +26,9 @@ final class MacShortcutsTests: FlowTestCase {
         let app = UITestApp.launch(seed: "library")
         app.portBWaitForHome()
 
-        // Settings was last on another pane (General): the app menu's Shortcuts…, after Settings, still opens it at the
-        // Shortcuts pane.
-        app.portBOpenSettings(.general)
+        // Settings was last on another pane (Dictation): the app menu's Shortcuts…, after Settings, still opens it at
+        // General, which holds the keyboard shortcuts since the glass build of 2026-12-19 (`settings-glass.md`).
+        app.portBOpenSettings(.dictation)
         app.portBCloseSettings()
         app.appMenu.click()
         let item = app.menuBars.menuItems["Shortcuts…"]
@@ -36,8 +36,9 @@ final class MacShortcutsTests: FlowTestCase {
         item.click()
         app.portBAssertSettingsPane(.shortcuts)
         app.waitFor(AX.Settings.screen)
+        app.scrollTo(AX.Settings.appearanceRow)
         app.waitFor(AX.Shortcuts.section)
-        XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Opened at Shortcuts, not General")
+        XCTAssertFalse(app.element(AX.DictationWords.footer).exists, "Opened at General, not Dictation")
 
         Wait.value(app.scrollTo(recorder(.toggleRecording)), equals: "Function Z")
         Wait.value(app.scrollTo(recorder(.dictateHold)), equals: "Function X")
@@ -47,9 +48,6 @@ final class MacShortcutsTests: FlowTestCase {
         }
         // Defaults already: nothing to reset.
         Wait.enabled(app.scrollTo(AX.Shortcuts.reset), false)
-        // A dictation shortcut is set, so the permissions show; nothing is allowed in a test run.
-        app.scrollTo(AX.Shortcuts.accessibility)
-        app.scrollTo(AX.Shortcuts.clipboard)
         // The privacy note: its first two sentences, then all of it once "More" is clicked (the label, not the value,
         // which is collapsed | expanded).
         let privacy = app.scrollTo(AX.Shortcuts.privacy)
@@ -62,6 +60,13 @@ final class MacShortcutsTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Shortcuts.keyboardNote).exists, "The keyboard help is closed at first")
         app.scrollTo(AX.MacSettings.keyboardHelp).click()
         app.scrollTo(AX.Shortcuts.keyboardNote)
+
+        // A dictation shortcut is set, so the permissions show, in Dictation since the glass build; nothing is allowed
+        // in a test run.
+        app.portBOpenSettings(.dictation)
+        app.scrollTo(AX.MacSettings.dictationPermissions)
+        app.scrollTo(AX.Shortcuts.accessibility)
+        app.scrollTo(AX.Shortcuts.clipboard)
     }
 
     @MainActor func testRecordClearAndReset() {
@@ -102,6 +107,7 @@ final class MacShortcutsTests: FlowTestCase {
         app.typeKey("n", modifierFlags: .command)
         Wait.label(app.waitFor(AX.Shortcuts.problem), equals: "Use fn, or two of ⌃ ⌥ ⌘, with the key.")
         Wait.value(meeting, equals: "Function Z")
+        XCTAssertFalse(app.element(AX.Recording.screen).exists, "⌘N went to the recorder field, not the menu")
         XCTAssertFalse(app.element(AX.Mac.recordingWindow).exists, "⌘N went to the recorder field, not the menu")
 
         // The same combo on both dictation shortcuts.
@@ -249,8 +255,9 @@ final class MacShortcutsTests: FlowTestCase {
         let app = UITestApp.launch(seed: "empty", script: "newVoices", extraEnvironment: Self.simulated)
         app.portBWaitForHome()
         app.portBWaitForEmptyTimeline()
+        // ⌘N records in the main window's detail pane (glass build of 2026-12-19).
         app.shortcut("n")
-        app.waitFor(AX.Mac.recordingWindow)
+        app.waitForRecordingPane()
 
         simulate(app, "Dictate: Press")
         Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Dictation is off while recording")
@@ -259,7 +266,7 @@ final class MacShortcutsTests: FlowTestCase {
 
         // The recording carries on and stops as usual.
         app.shortcut(".")
-        app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
+        app.waitForGone(AX.Recording.screen, timeout: 15)
         app.waitFor(AX.Transcript.screen, timeout: 15)
     }
 
@@ -279,7 +286,7 @@ final class MacShortcutsTests: FlowTestCase {
 
     // MARK: Fixing a dictation and the word list
 
-    /// Edit → Copy Last Dictation… opens the last dictation for fixing. The first fix asks before learning (Return
+    /// Record → Copy Last Dictation… opens the last dictation for fixing. The first fix asks before learning (Return
     /// never chooses Learn from Fixes); after Learn from Fixes the fixed text is copied, the HUD names what was learned,
     /// and the next dictation comes out with the fixed word (the fake engine applies the heard form).
     @MainActor func testFixingAWordInTheLastDictationTeachesTheNextOne() {
@@ -372,6 +379,8 @@ final class MacShortcutsTests: FlowTestCase {
 
     private func recorder(_ action: Action) -> String { AX.Shortcuts.recorder(action.rawValue) }
 
+    /// Settings → General, which holds "Keyboard shortcuts" (the three recorders and Reset to Defaults) since the
+    /// glass build of 2026-12-19: `PortBPane.shortcuts` opens it.
     @MainActor private func openShortcutsSettings() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
         app.portBWaitForHome()
@@ -397,11 +406,12 @@ final class MacShortcutsTests: FlowTestCase {
         Wait.label(app.element(AX.Dictation.hudTitle), equals: "Copied — press ⌘V", timeout: 15)
     }
 
-    /// Edit → Copy Last Dictation…, "move" fixed to "Maeve", then Copy.
+    /// Record → Copy Last Dictation… (Edit → until the glass build of 2026-12-19, `mac-menus.md`), "move" fixed to
+    /// "Maeve", then Copy.
     @MainActor private func fixLastDictation(_ app: XCUIApplication) {
-        app.menuBars.menuBarItems["Edit"].click()
+        app.menuBars.menuBarItems["Record"].click()
         let item = app.menuBars.menuItems["Copy Last Dictation…"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "No Copy Last Dictation… in the Edit menu")
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "No Copy Last Dictation… in the Record menu")
         item.click()
         let field = app.waitFor(AX.DictationWords.panelText)
         Wait.value(field, equals: Self.dictationSentence)

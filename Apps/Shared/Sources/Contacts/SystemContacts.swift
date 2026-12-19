@@ -98,6 +98,29 @@ final class SystemContacts: ContactsAccess {
         return found
     }
 
+    /// New Contact… (`NewContactDraft`): saves the contact to the default container with a `CNSaveRequest` and reads it
+    /// back with the keys Transcribe shows. With limited access the new contact joins what Transcribe may read.
+    func createContact(_ draft: NewContactDraft) throws -> ContactCard {
+        guard authorization == .full || authorization == .limited else { throw NewContactError.accessDenied }
+        let d = draft.trimmed
+        let contact = CNMutableContact()
+        contact.givenName = d.givenName
+        contact.familyName = d.familyName
+        contact.organizationName = d.organisation
+        if !d.phone.isEmpty {
+            contact.phoneNumbers = [CNLabeledValue(label: CNLabelPhoneNumberMobile,
+                                                   value: CNPhoneNumber(stringValue: d.phone))]
+        }
+        if !d.email.isEmpty {
+            contact.emailAddresses = [CNLabeledValue(label: d.organisation.isEmpty ? CNLabelHome : CNLabelWork,
+                                                     value: d.email as NSString)]
+        }
+        let request = CNSaveRequest()
+        request.add(contact, toContainerWithIdentifier: nil)
+        do { try store.execute(request) } catch { throw NewContactError.saveFailed }
+        return self.contact(identifier: contact.identifier) ?? d.card(identifier: contact.identifier)
+    }
+
     private static let matchKeys: [any CNKeyDescriptor] = [
         CNContactIdentifierKey as NSString,
         CNContactGivenNameKey as NSString,
@@ -111,6 +134,7 @@ final class SystemContacts: ContactsAccess {
         CNContactIdentifierKey as NSString,
         CNContactGivenNameKey as NSString,
         CNContactFamilyNameKey as NSString,
+        CNContactNicknameKey as NSString,
         CNContactOrganizationNameKey as NSString,
         CNContactJobTitleKey as NSString,
         CNContactPhoneNumbersKey as NSString,
@@ -122,6 +146,7 @@ final class SystemContacts: ContactsAccess {
         ContactCard(identifier: c.identifier,
                     givenName: c.givenName,
                     familyName: c.familyName,
+                    nickname: c.nickname,
                     organisation: c.organizationName,
                     jobTitle: c.jobTitle,
                     phones: c.phoneNumbers.map { ContactAddress(label: label($0.label), value: $0.value.stringValue) },

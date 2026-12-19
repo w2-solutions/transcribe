@@ -66,10 +66,10 @@ struct ModelListCard: View {
     #endif
 
     var body: some View {
-        SettingsCard {
+        ModelListSurface {
             if let empty = model.emptyText {
                 Text(empty)
-                    .font(DS.Typo.meta)
+                    .modifier(SettingsListSubtitleFont())
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -232,16 +232,53 @@ struct ModelListCard: View {
 
     // MARK: Add Model
 
+    /// "+ Add Model…" in accent, as the other cards' add rows ("Add Person…"; board S-Mac-Models). The plus sits in
+    /// the rank badges' column, so the title starts where the models' names do.
     private var addMenu: some View {
         Menu {
             AddModelMenuItems(model: model, actions: actions)
         } label: {
-            ValueRow(systemImage: "plus", tint: .accent, title: copy.addModel, value: nil, accessory: .menu)
-                .multilineTextAlignment(.leading)
+            HStack(spacing: ModelListRow.spacing) {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: ModelRankBadge.columnWidth)
+                    .accessibilityHidden(true)
+                Text(copy.addModel)
+                    .modifier(SettingsListTitleFont())
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(model.canEdit ? DS.Colour.accentText : DS.Colour.secondary)
+            .padding(.horizontal, Self.inset)
+            .frame(minHeight: SettingsListMetrics.minHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!model.canEdit)
         .accessibilityIdentifier(AX.Summaries.addModel)
+    }
+}
+
+/// The card's surface: the redesign's plain list card (`surfaceCard`, as `ListCard` draws), with a hairline between
+/// its blocks inset as the rows are. Not a `ListCard`, which insets its rows itself: these rows inset themselves, so a
+/// lifted row's surface reaches the card's edge.
+private struct ModelListSurface<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group(subviews: content) { subviews in
+                ForEach(subviews) { subview in
+                    if subview.id != subviews.first?.id {
+                        Rectangle().fill(DS.Colour.divider).frame(height: 1)
+                            .padding(.horizontal, ModelListCard.inset)
+                            .accessibilityHidden(true)
+                    }
+                    subview
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard()
     }
 }
 
@@ -361,8 +398,11 @@ struct ModelListRow: View {
 
     private let copy = SummaryCopy()
 
+    /// Between the rank badge, the words and the row's controls.
+    static let spacing: CGFloat = 10
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Self.spacing) {
             ModelRankBadge(rank: row.rank)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.model)
@@ -372,7 +412,7 @@ struct ModelListRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(row.subtitle)
-                    .font(DS.Typo.meta)
+                    .modifier(SettingsListSubtitleFont())
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -412,7 +452,12 @@ struct ModelListRow: View {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 16, weight: .regular))
                 .foregroundStyle(DS.Colour.secondary)
+                #if os(macOS)
+                // The Mac row's last control ends on the card's inset, where the other cards' switches and pills end.
+                .frame(minWidth: 24, minHeight: 24, alignment: showsGrip ? .center : .trailing)
+                #else
                 .frame(minWidth: 24, minHeight: 24)
+                #endif
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -429,7 +474,7 @@ struct ModelListRow: View {
         Image(systemName: "line.3.horizontal")
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(DS.Colour.secondary)
-            .frame(width: 20, height: 24)
+            .frame(width: 20, height: 24, alignment: .trailing)
             .contentShape(Rectangle())
             #if os(macOS)
             .pointerStyle(.grabIdle)
@@ -475,6 +520,13 @@ struct ModelRankBadge: View {
     #else
     @ScaledMetric(relativeTo: .footnote) private var scaledSize: CGFloat = 26
     private static let font = Font.footnote.weight(.semibold)
+    #endif
+
+    /// A one-digit badge's width at the standard text size: the column the rows' words start after.
+    #if os(macOS)
+    static let columnWidth: CGFloat = 20
+    #else
+    static let columnWidth: CGFloat = 26
     #endif
 
     var body: some View {

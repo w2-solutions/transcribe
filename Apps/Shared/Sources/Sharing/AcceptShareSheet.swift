@@ -116,7 +116,13 @@ struct AcceptShareSheet: View {
             }
         }
         .padding(.horizontal, 24)
+        // The Mac's sheet has no home-indicator inset: 24 pt under a lone Done, as at the sides, and 15 under Not Now,
+        // which leaves 24 under its words (a 32 pt button around an 11 pt line).
+        #if os(macOS)
+        .padding(.bottom, invitation.refusal != nil ? 24 : 15)
+        #else
         .padding(.bottom, 8)
+        #endif
     }
 
     private func accept() {

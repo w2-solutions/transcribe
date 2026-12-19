@@ -14,7 +14,15 @@ import TranscribeKit
 /// the microphone and the HUD says so). Nothing records unless the user chooses Record; no calendar, no joining. When a
 /// call the recording covered ends and stays ended for `CallPromptRules.sameCallGap`, the same panel asks whether to
 /// stop recording (Keep Recording, Stop Recording); Stop goes through `MacRecordingStarter.stop()` as fn Z does.
+///
+/// The question's ⋯ (glass build of 2026-12-19): "Don't Ask About Calls" turns `AppSettings.askToRecordCalls` off (the
+/// one switch for both prompts; nothing else changes, and Settings → Calls turns it back on), and "Call Settings…"
+/// opens Settings → Calls through `showCallSettings`.
 @MainActor final class MacCallPrompt {
+    /// Opens Settings at the Calls pane. Set once by `MacShortcuts`, which holds the Settings navigator and the window
+    /// actions; this class is built without them.
+    static var showCallSettings: (@MainActor () -> Void)?
+
     private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "callDetection")
     private let env: AppEnvironment
     private let starter: MacRecordingStarter
@@ -41,6 +49,8 @@ import TranscribeKit
         presenter.onRecord = { [weak self] prompt, name in self?.record(prompt, name: name) }
         presenter.onKeepRecording = { [weak self] stop in self?.keepRecording(stop) }
         presenter.onStop = { [weak self] stop in self?.stopRecording(stop) }
+        presenter.onDontAsk = { [weak self] in self?.dontAsk() }
+        presenter.onCallSettings = { MacCallPrompt.showCallSettings?() }
     }
 
     /// Follows the setting, launch, the recorder and dictation for the life of the app. Once, from `App.init`'s task.
@@ -123,6 +133,12 @@ import TranscribeKit
         rules.recordChosen(prompt)
         refresh()
         starter.start(origin: .callPrompt, title: name)
+    }
+
+    /// The setting goes off; `follow()` sees it, and the rules take the prompt away.
+    private func dontAsk() {
+        Self.log.notice("Call prompt: Don't Ask About Calls")
+        env.settings.askToRecordCalls = false
     }
 
     private func keepRecording(_ stop: CallPromptRules.StopPrompt) {

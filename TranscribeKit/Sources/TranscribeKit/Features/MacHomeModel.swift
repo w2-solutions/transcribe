@@ -116,7 +116,7 @@ public enum MacHomeModel {
 
     // MARK: The header's menus
 
-    /// A header menu's title: its name while nothing in it is chosen ("Person", "Tag", "When", "Whose"), else what is
+    /// A header menu's title: its name while nothing in it is chosen ("Person", "Tag", "When", "From"), else what is
     /// chosen ("Karan", "Karan +1", "💼 Clients", "Yesterday · Morning", "Mine").
     public static func menuTitle(_ kind: SearchTabFilter.Kind, chips: [SearchTabChip]) -> String {
         let labels = chips.filter { $0.kind == kind }.map(\.label)
@@ -127,7 +127,7 @@ public enum MacHomeModel {
         }
     }
 
-    /// A header menu's name: "Person", "Tag", "When", "Whose" ("Spaces" for completeness; the Mac has no such menu).
+    /// A header menu's name: "Person", "Tag", "When", "From" ("Spaces" for completeness; the Mac has no such menu).
     public static func menuName(_ kind: SearchTabFilter.Kind) -> String {
         switch kind {
         case .space: SearchTabCopy.spaces

@@ -19,7 +19,7 @@ struct SortIntoSpacesView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Group {
                 if let job {
                     content(job)
@@ -28,9 +28,11 @@ struct SortIntoSpacesView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .navigationTitle(SpaceSortCopy.title)
-            .inlineNavigationTitle()
-            .toolbar { toolbar }
+            .sheetChrome(title: SpaceSortCopy.title, cancel: cancelAction, confirm: confirmAction)
+            // The Mac's title and buttons sit on the steps' own ground (`SpacesPage`), not on a band of their own.
+            #if os(macOS)
+            .background(DS.Colour.ground)
+            #endif
             .macSheetIdentifier(AX.SpaceSort.sheet)
         }
         .accessibilityIdentifier(AX.SpaceSort.sheet)
@@ -105,7 +107,11 @@ struct SortIntoSpacesView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(iOS)
+        .glassWash()
+        #else
         .screenBackground()
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.SpaceSort.working)
     }
@@ -173,40 +179,37 @@ struct SortIntoSpacesView: View {
         }
     }
 
-    // MARK: Toolbar
+    // MARK: Buttons
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+    /// The step's left button (the sheets' shared chrome, `sheetChrome`): Cancel, or Stop while it reads.
+    private var cancelAction: SheetChromeAction? {
+        switch job?.phase ?? .ready {
+        case .ready, .review:
+            return SheetChromeAction(title: SpaceSortCopy.cancel, id: AX.SpaceSort.cancel) { dismiss() }
+        case .working:
+            return SheetChromeAction(title: SpaceSortCopy.stop, id: AX.SpaceSort.stop) { job?.stop() }
+        case .finished:
+            return nil
+        }
+    }
+
+    /// The step's action: Sort, then Apply, then Close.
+    private var confirmAction: SheetChromeAction? {
         switch job?.phase ?? .ready {
         case .ready:
-            ToolbarItem(placement: .cancellationAction) {
-                Button(SpaceSortCopy.cancel) { dismiss() }
-                    .accessibilityIdentifier(AX.SpaceSort.cancel)
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(SpaceSortCopy.start) { start() }
-                    .disabled(!(job?.canStart ?? false))
-                    .accessibilityIdentifier(AX.SpaceSort.start)
+            let canStart = job?.canStart ?? false
+            return SheetChromeAction(title: SpaceSortCopy.start, id: AX.SpaceSort.start, isEnabled: canStart) {
+                start()
             }
         case .working:
-            ToolbarItem(placement: .cancellationAction) {
-                Button(SpaceSortCopy.stop) { job?.stop() }
-                    .accessibilityIdentifier(AX.SpaceSort.stop)
-            }
+            return nil
         case .review:
-            ToolbarItem(placement: .cancellationAction) {
-                Button(SpaceSortCopy.cancel) { dismiss() }
-                    .accessibilityIdentifier(AX.SpaceSort.cancel)
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(SpaceSortCopy.apply) { apply() }
-                    .disabled(job.map { $0.chosenPeople.isEmpty && $0.chosenRecordings.isEmpty } ?? true)
-                    .accessibilityIdentifier(AX.SpaceSort.apply)
+            let nothingChosen = job.map { $0.chosenPeople.isEmpty && $0.chosenRecordings.isEmpty } ?? true
+            return SheetChromeAction(title: SpaceSortCopy.apply, id: AX.SpaceSort.apply, isEnabled: !nothingChosen) {
+                apply()
             }
         case .finished:
-            ToolbarItem(placement: .confirmationAction) {
-                Button(SpaceSortCopy.close) { dismiss() }
-                    .accessibilityIdentifier(AX.SpaceSort.cancel)
-            }
+            return SheetChromeAction(title: SpaceSortCopy.close, id: AX.SpaceSort.cancel) { dismiss() }
         }
     }
 

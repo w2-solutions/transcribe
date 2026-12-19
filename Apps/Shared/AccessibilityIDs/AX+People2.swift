@@ -45,3 +45,32 @@ extension AX.Person {
     /// The page's toast ("Sample removed", a sample added).
     static let toast = "person.toast"
 }
+
+// Glass build of 2026-12-19 (`iphone-glass.md`).
+extension AX.People {
+    /// The plain "People" title shown until a space exists.
+    static let title = "people.title"
+    /// Everyone | Sharing With | Shared With You; value `everyone`, `sharingWith` or `sharedWithYou`. Shown only while
+    /// the user shares with someone or someone shares with them.
+    static let filter = "people.filter"
+    static func filterOption(_ slug: String) -> String { "people.filter.\(slug)" }
+    /// The line a filter shows with nobody in it.
+    static let filterEmpty = "people.filter.empty"
+    /// An unnamed row's play button (a clip of that voice).
+    static func unnamedRowPlay(_ i: Int) -> String { "people.unnamed.row.\(i).play" }
+    /// The ✕ that hides the discard hint for good.
+    static let discardHintDismiss = "people.discardHint.dismiss"
+}
+
+extension AX.Person {
+    /// The three tiles (recordings, talk time, last heard); each one element, label "12 recordings", value the caption.
+    static let tiles = "person.tiles"
+    static func tile(_ name: String) -> String { "person.tile.\(name)" }
+    /// "Said recently": a stored sample's quote with its play button.
+    static let saidRecently = "person.saidRecently"
+    static func saidRecentlyPlay(_ i: Int) -> String { "person.saidRecently.\(i).play" }
+    static func saidRecentlyQuote(_ i: Int) -> String { "person.saidRecently.\(i)" }
+    /// "Advanced: how Transcribe knows this voice": the disclosure holding auto-label, the samples, merge and forget.
+    /// Value expanded | collapsed.
+    static let advanced = "person.advanced"
+}

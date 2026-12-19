@@ -16,6 +16,8 @@ final class MacVoiceGroupsTests: FlowTestCase {
         let app = UITestApp.launch(seed: "voiceGroups", route: "voice:Tom", channel: channel)
         app.waitFor(AX.Person.screen, timeout: 20)
         Wait.label(app.waitFor(AX.Person.name), equals: "Tom")
+        // The samples, groups, Auto-label, Add a sample, Merge and Forget are inside Advanced (glass build of 2026-12-19).
+        app.openPersonAdvanced()
         return app
     }
 
@@ -70,6 +72,7 @@ final class MacVoiceGroupsTests: FlowTestCase {
         Wait.label(app.element(AX.Person.name), equals: "Liam")
         app.peopleVoice(named: "Tom").click()
         Wait.label(app.waitFor(AX.Person.name), equals: "Tom")
+        app.openPersonAdvanced()
         Wait.label(app.waitFor(AX.Person.group(1)), equals: "Far · 3")
         Wait.label(app.waitFor(AX.Person.group(0)), equals: "Close · 3")
     }
@@ -106,6 +109,8 @@ final class MacVoiceGroupsTests: FlowTestCase {
         let app = UITestApp.launch(seed: "voiceGroupsCalls", route: "voice:Tom", channel: channel)
         app.waitFor(AX.Person.screen, timeout: 20)
         Wait.label(app.waitFor(AX.Person.name), equals: "Tom")
+        // The samples, groups, Auto-label, Add a sample, Merge and Forget are inside Advanced (glass build of 2026-12-19).
+        app.openPersonAdvanced()
         Wait.label(app.waitFor(AX.Person.samplesNote), contains: "Each group is recognised on its own")
 
         let positions = (0..<8).filter { app.element(AX.Person.group($0)).exists }

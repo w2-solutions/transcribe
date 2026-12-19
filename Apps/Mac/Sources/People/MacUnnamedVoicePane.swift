@@ -43,20 +43,19 @@ struct MacUnnamedVoicePane: View {
                 Spacer(minLength: 0)
             }
 
+            // The kit's pills, as the person page's buttons (board M-People): Name… is the pane's one accent action,
+            // and Discard Voice is red (a bordered button drew it in the accent).
             HStack(spacing: 8) {
-                Button(action: onName) {
-                    Text("Name…").frame(minWidth: 60)
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityLabel("Name \(voice.title)")
-                .accessibilityIdentifier(AX.People.MacUnnamed.name)
+                Button("Name…", action: onName)
+                    .buttonStyle(PillButtonStyle(.primary))
+                    .accessibilityLabel("Name \(voice.title)")
+                    .accessibilityIdentifier(AX.People.MacUnnamed.name)
                 Button("Open Recording", action: onOpenRecording)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PillButtonStyle(.neutral))
                     .accessibilityIdentifier(AX.People.MacUnnamed.openRecording)
                 Spacer(minLength: 8)
                 Button("Discard Voice", role: .destructive, action: onDiscard)
-                    .buttonStyle(.bordered)
-                    .foregroundStyle(DS.Colour.destructive)
+                    .buttonStyle(PillButtonStyle(.destructive))
                     .accessibilityIdentifier(AX.People.MacUnnamed.discard)
             }
 
@@ -69,8 +68,7 @@ struct MacUnnamedVoicePane: View {
 
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 22)
+        .padding(MacPeopleMetrics.pagePadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.People.MacUnnamed.pane)

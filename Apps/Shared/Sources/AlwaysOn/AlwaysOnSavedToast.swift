@@ -49,7 +49,7 @@ struct AlwaysOnSavedToast: View {
         .padding(.trailing, copy.offersOpen || copy.offersDelete ? 12 : 16)
         .padding(.vertical, 6)
         .frame(minHeight: 44)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glassPanel(radius: 22)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(copy.text)
         .accessibilityValue(copy.text)

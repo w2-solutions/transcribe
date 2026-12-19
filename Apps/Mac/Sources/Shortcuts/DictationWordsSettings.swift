@@ -94,10 +94,11 @@ struct DictationWordsSettings: View {
             .accessibilityIdentifier(AX.DictationWords.word(index))
             Spacer(minLength: 8)
             Button { delete(word) } label: {
+                // A 28 pt target whose glyph ends on the card's inset, where the Add pill under it ends.
                 Image(systemName: "trash")
                     .font(.system(size: 13))
                     .foregroundStyle(DS.Colour.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28, alignment: .trailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

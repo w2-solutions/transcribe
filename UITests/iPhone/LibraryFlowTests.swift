@@ -48,10 +48,12 @@ final class LibraryFlowTests: FlowTestCase {
         XCTAssertTrue(ideas.waitForExistence(timeout: 10), "The one result is tagged Ideas")
     }
 
-    /// An empty library (setup done) shows two quiet lines, no Now card and no rows; the record key is there.
+    /// An empty library (setup done) shows the first-run home (glass build of 2026-12-19: "Record a conversation.
+    /// See who said what." with the three steps, where "No recordings yet" was), no Now card and no rows; the record
+    /// key is there.
     @MainActor func testEmptyLibrary() {
         let app = UITestApp.launch(seed: "empty")
-        Wait.label(app.waitFor(AX.Home.empty, timeout: 20), contains: "No recordings yet")
+        Wait.label(app.waitFor(AX.Home.empty, timeout: 20), contains: "Record a conversation.")
         XCTAssertFalse(app.element(AX.NowCard.card).exists, "No setup card once setup is done")
         XCTAssertFalse(app.element(AX.Home.row(0)).exists)
         app.waitFor(AX.Home.recordKey)

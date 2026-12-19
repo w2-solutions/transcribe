@@ -16,7 +16,8 @@ enum ShareSheetMetrics {
     static let checkGlyph: CGFloat = 10
     static let buttonHeight: CGFloat = 32
     static let gap: CGFloat = 10
-    static let inset: CGFloat = 16
+    /// The Mac sheets' one inset (`SheetChromeMetrics.inset`), so the title, the cards and the buttons share an edge.
+    static let inset: CGFloat = 20
     #else
     static let rowHeight: CGFloat = 52
     static let disc: CGFloat = 32
@@ -64,8 +65,10 @@ extension View {
 
 // MARK: - Header
 
-/// "Cancel" at the left, "Share" with the target under it in the middle, and the ⋯ options menu at the right
-/// ("Manage People…"), as the board draws them (not a navigation bar, so the Mac sheet looks the same).
+/// iPhone: "Cancel" at the left, "Share" with the target under it in the middle, and the ⋯ options menu at the right
+/// ("Manage People…"), as the board draws them. Mac (board M-Share): the Mac sheets' shared chrome, so the title and
+/// the target sit at the top left on the cards' edge with ⋯ at the right, and Cancel is a pill beside the action at
+/// the bottom right (`ShareSheetView`'s footer).
 struct ShareSheetHeader: View {
     let target: String
     /// The ⋯ menu shows: not when the presenter is itself a sheet (Settings → Sharing would open under it).
@@ -75,6 +78,28 @@ struct ShareSheetHeader: View {
     let onManagePeople: () -> Void
 
     var body: some View {
+        #if os(macOS)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(SharingCopy.sheetTitle)
+                    .font(SheetChromeMetrics.titleFont)
+                    .foregroundStyle(DS.Colour.ink)
+                Text(target)
+                    .shareSheetFont(.subtitle)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(AX.Share.title)
+            Spacer(minLength: 0)
+            if showsOptions { optionsMenu }
+        }
+        .padding(.horizontal, ShareSheetMetrics.inset)
+        .padding(.top, SheetChromeMetrics.inset)
+        .padding(.bottom, SheetChromeMetrics.titleBottom)
+        #else
         ZStack {
             VStack(spacing: 1) {
                 Text(SharingCopy.sheetTitle)
@@ -101,30 +126,34 @@ struct ShareSheetHeader: View {
                     .disabled(isWorking)
                     .accessibilityIdentifier(AX.Share.cancel)
                 Spacer(minLength: 0)
-                if showsOptions {
-                    Menu {
-                        Button(SharingCopy.sheetManagePeople, action: onManagePeople)
-                            .accessibilityIdentifier(AX.Share.managePeople)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(DS.Colour.accentText)
-                            .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .disabled(isWorking)
-                    .accessibilityLabel("More")
-                    .accessibilityIdentifier(AX.Share.options)
-                }
+                if showsOptions { optionsMenu }
             }
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
         .padding(.bottom, 4)
+        #endif
+    }
+
+    /// The ⋯ menu ("Manage People…").
+    private var optionsMenu: some View {
+        Menu {
+            Button(SharingCopy.sheetManagePeople, action: onManagePeople)
+                .accessibilityIdentifier(AX.Share.managePeople)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(DS.Colour.accentText)
+                .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(isWorking)
+        .accessibilityLabel("More")
+        .accessibilityIdentifier(AX.Share.options)
     }
 }
 
@@ -294,8 +323,9 @@ struct ShareSheetSpeakerRow: View {
 
 // MARK: - The button
 
-/// The full-width button at the foot: accent for Share and Update Sharing, red for Stop Sharing, grey while it would do
-/// nothing. Return presses it (it asks first before anything is taken away).
+/// The button at the foot: accent for Share and Update Sharing, red for Stop Sharing, grey while it would do nothing.
+/// Full width on the iPhone; on the Mac a pill of the sheets' shared button row, beside Cancel. Return presses it (it
+/// asks first before anything is taken away).
 struct ShareSheetButton: View {
     let title: String
     let role: ShareSheetButtonRole
@@ -313,9 +343,14 @@ struct ShareSheetButton: View {
                 .shareSheetFont(.button)
                 .foregroundStyle(isEnabled ? DS.Colour.onAccent : DS.Colour.ink.opacity(0.38))
                 .lineLimit(1)
+                #if os(macOS)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 28)
+                #else
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: ShareSheetMetrics.buttonHeight)
+                #endif
                 .background(Capsule().fill(fill))
                 .contentShape(Capsule())
         }

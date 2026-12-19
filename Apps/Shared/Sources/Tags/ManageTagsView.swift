@@ -149,13 +149,16 @@ struct ManageTagsView: View {
         let rowCount = model.visibleOptions.count + (model.createName == nil ? 0 : 1)
         let shown = ManageTagsModel.shown(chosen, in: listedIDs)
         return VStack(spacing: 0) {
+            // The sheets' shared title style and accent pill (`SheetChromeMetrics`, `MacSheetButtonRow`); Done stays in
+            // this 44 pt header, since the sheet's height is counted from its rows (`ManageTagsMacSize`).
             HStack {
                 Text(TagCopy.manageMacTitle)
-                    .font(DS.Typo.listTitle)
+                    .font(SheetChromeMetrics.titleFont)
                     .foregroundStyle(DS.Colour.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Button(TagCopy.done) { dismiss() }
+                    .buttonStyle(PillButtonStyle(.primary))
                     .accessibilityIdentifier(AX.Tags.done)
             }
             .padding(.horizontal, 16)

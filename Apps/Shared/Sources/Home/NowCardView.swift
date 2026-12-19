@@ -172,7 +172,12 @@ private struct LiveNowCard: View {
     private func open(_ target: NowCardTarget) {
         switch target {
         case .recording:
+            #if os(macOS)
+            // Where the recording already shows, the detail pane or its window, never both.
+            starter.showRunningRecording()
+            #else
             router.presentRecording()
+            #endif
         case .alwaysOnPanel:
             presenter.openAlwaysOnPanel()
         case .syncDecision:

@@ -2,11 +2,12 @@
 import SwiftUI
 
 /// The Mac's spaces, as a list down the window's left side (2026-12-18, Liam: "relocate spaces to a better location";
-/// `spaces.md` "Space options"): the heading "Spaces", All, every space with its full name, and "No space",
-/// with "Edit" and "New" small on the heading's line. It replaces the sideways `SpaceSwitcher` on the Mac, where names ran past the edge.
+/// `spaces.md` "Space options"): the heading "Spaces", All, every space with its full name, "No space", and
+/// last a quiet "+ New Space"; Manage Spaces… is on the heading's ⋯ and right-click. It replaces the sideways `SpaceSwitcher` on the Mac, where names ran past the edge.
 ///
-/// A row chooses its space. The chosen row, and any row under the pointer, shows a ⋯ menu (`itemMenu`) in place of its
-/// recording count; right-click opens the same menu. A space's row accepts `itemDrop`.
+/// A row chooses its space; the chosen one is semibold with a short accent bar at its edge. The chosen row, and any
+/// row under the pointer, shows a ⋯ menu (`itemMenu`) in place of its recording count; right-click opens the same
+/// menu. A space's row accepts `itemDrop`.
 public struct SpaceSidebar: View {
     let items: [SpaceSwitcher.Item]
     let selection: UUID?
@@ -24,6 +25,12 @@ public struct SpaceSidebar: View {
 
     @State private var hovered: String?
     @State private var dropTarget: UUID?
+    /// The sidebar's own rows' rhythm (`MacHomeSidebar`): 30 high, names after a 20 pt symbol column, so the spaces'
+    /// names, "New Space" and the Library's labels share one edge.
+    private static let rowHeight: CGFloat = 30
+    private static let textInset: CGFloat = 38
+    @State private var headingHovered = false
+    @State private var newHovered = false
 
     /// - Parameters:
     ///   - counts, noSpaceCount: recordings per row; none shown where there is no number.
@@ -44,18 +51,7 @@ public struct SpaceSidebar: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                Text("Spaces")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                if let edit { command("Edit", label: "Edit Spaces", id: edit.id, action: edit.action) }
-                command("New", label: "New Space", id: newID, action: onNew)
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 4)
-            .padding(.vertical, 4)
+            heading
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     row("All", key: "all", count: nil, isSelected: selection == nil && !noSpaceSelected,
@@ -65,6 +61,7 @@ public struct SpaceSidebar: View {
                         row(noSpace.title, key: "none", count: noSpaceCount, isSelected: noSpace.isSelected,
                             id: noSpace.id, action: noSpace.onSelect)
                     }
+                    newRow
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -117,16 +114,25 @@ public struct SpaceSidebar: View {
                 Spacer(minLength: 20)
                 if let count {
                     Text("\(count)")
-                        .font(.system(size: 12))
+                        .font(.system(size: 11))
                         .monospacedDigit()
                         .foregroundStyle(DS.Colour.secondary)
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
+            .padding(.leading, Self.textInset)
+            .padding(.trailing, 10)
+            .frame(height: Self.rowHeight)
             .background {
+                // A quiet mark, not a filled row: the sidebar's one filled row is the place chosen above (Recordings,
+                // People), which a space only narrows.
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.neutralFill)
+                    Capsule(style: .continuous)
+                        .fill(DS.Colour.accent)
+                        .frame(width: 3, height: 14)
+                        // In the symbol column, where the Library rows and New Space have their symbols.
+                        .frame(width: 20)
+                        .padding(.leading, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .contentShape(Rectangle())
@@ -139,20 +145,60 @@ public struct SpaceSidebar: View {
         .modifier(OptionalAccessibilityID(id: id))
     }
 
-    /// A small button on the heading's line, so it never reads as one of the spaces below.
-    private func command(_ title: String, label: String, id: String?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(DS.Colour.accent)
-                .padding(.horizontal, 6)
-                .frame(height: 22)
-                .contentShape(Rectangle())
+    /// "Spaces", with Manage Spaces… on a ⋯ that shows under the pointer, and on a right-click anywhere on the line.
+    private var heading: some View {
+        InspectorSectionHeading("Spaces") {
+            if let edit {
+                Menu {
+                    Button("Manage Spaces…", action: edit.action)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .semibold))
+                        // Clear, not transparent: a view at opacity 0 leaves the accessibility tree.
+                        .foregroundStyle(headingHovered ? DS.Colour.secondary : Color.clear)
+                        .frame(width: 26, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Manage Spaces")
+                .accessibilityLabel("Manage Spaces")
+                .modifier(OptionalAccessibilityID(id: edit.id))
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 3)
+        .frame(height: 26)
+        .contentShape(Rectangle())
+        .onHover { headingHovered = $0 }
+        .contextMenu { if let edit { Button("Manage Spaces…", action: edit.action) } }
+    }
+
+    /// "+ New Space", the list's quiet last row: where the next space would appear (Liam, 2026-12-19: the old "New"
+    /// on the heading's line "should be somewhere better").
+    private var newRow: some View {
+        Button(action: onNew) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 20)
+                Text("New Space")
+                    .font(.system(size: 14))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(newHovered ? DS.Colour.ink : DS.Colour.secondary)
+            .padding(.horizontal, 10)
+            .frame(height: Self.rowHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(label)
-        .accessibilityLabel(label)
-        .modifier(OptionalAccessibilityID(id: id))
+        .onHover { newHovered = $0 }
+        .help("New Space")
+        .accessibilityLabel("New Space")
+        .modifier(OptionalAccessibilityID(id: newID))
     }
 
     @ViewBuilder private func droppable<Content: View>(_ item: SpaceSwitcher.Item, _ content: Content) -> some View {

@@ -8,7 +8,7 @@ import TranscribeKit
 /// the optional people, Cancel and Create. Create is off while the name is empty or taken, and the taken message
 /// ("A tag is already called “Clients”.") shows under the field (`Spaces.checkName`). Creating puts the space last,
 /// gives it the people chosen and selects it in the switcher (`AppSettings.selectedSpaceID`). Return creates when the
-/// name is valid; Esc and Cancel close it.
+/// name is valid; Esc and Cancel close it. Its title and buttons are the sheets' shared chrome (`sheetChrome`).
 ///
 /// `onDone` gets the new space's id, or nil on Cancel; the sheet dismisses itself either way (the presenter may also
 /// clear its own flag there). Presented from the switcher's "+" (2.1, 2.12) and from Manage Spaces.
@@ -32,7 +32,7 @@ struct NewSpaceSheet: View {
 
     var body: some View {
         let choices = SpacePeopleList.choices(profiles)
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     SpaceNameField(text: $name, focused: $focused, id: AX.Spaces.newName, onSubmit: create)
@@ -63,19 +63,10 @@ struct NewSpaceSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(SpacesCopy.newTitle)
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(SpacesCopy.cancel) { cancel() }
-                        .accessibilityIdentifier(AX.Spaces.newCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(SpacesCopy.create, action: create)
-                        .disabled(check.name == nil)
-                        .accessibilityIdentifier(AX.Spaces.newCreate)
-                }
-            }
+            .sheetChrome(title: SpacesCopy.newTitle,
+                         cancel: SheetChromeAction(title: SpacesCopy.cancel, id: AX.Spaces.newCancel) { cancel() },
+                         confirm: SheetChromeAction(title: SpacesCopy.create, id: AX.Spaces.newCreate,
+                                                    isEnabled: check.name != nil) { create() })
             .macSheetIdentifier(AX.Spaces.new)
         }
         .accessibilityIdentifier(AX.Spaces.new)
@@ -131,7 +122,7 @@ struct RenameSpaceSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     SpaceNameField(text: $name, focused: $focused, id: AX.Spaces.renameName, onSubmit: save)
@@ -148,19 +139,10 @@ struct RenameSpaceSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(SpacesCopy.renameTitle)
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(SpacesCopy.cancel) { close() }
-                        .accessibilityIdentifier(AX.Spaces.renameCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(SpacesCopy.save, action: save)
-                        .disabled(!canSave)
-                        .accessibilityIdentifier(AX.Spaces.renameSave)
-                }
-            }
+            .sheetChrome(title: SpacesCopy.renameTitle,
+                         cancel: SheetChromeAction(title: SpacesCopy.cancel, id: AX.Spaces.renameCancel) { close() },
+                         confirm: SheetChromeAction(title: SpacesCopy.save, id: AX.Spaces.renameSave,
+                                                    isEnabled: canSave) { save() })
             .macSheetIdentifier(AX.Spaces.rename)
         }
         .accessibilityIdentifier(AX.Spaces.rename)

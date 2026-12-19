@@ -67,11 +67,11 @@ struct TurnRow: View, Equatable {
                 .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
+        #if os(iOS)
         // Always reported: without the audio here the screen pulses the bottom slot; while recording it does nothing.
+        // iPhone only. On the Mac (glass build of 2026-12-19, decision 3) the text is selectable instead: the time and
+        // the speaker's name are the buttons that play, a double-click on the text plays, and a drag selects.
         .onTapGesture { onPlay() }
-        #if os(macOS)
-        .onHover { isHovered = $0 }
-        .pointerStyle(canPlay ? .link : nil)
         #endif
         .contextMenu {
             if canPlay {
@@ -138,6 +138,12 @@ struct TurnRow: View, Equatable {
                 .foregroundStyle(DS.Colour.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+                #if os(macOS)
+                // Selectable (a drag selects, ⌘C copies the selection); a double-click plays from this turn. If the
+                // two ever fight, selection is the one to keep (decision 3): drop the gesture.
+                .textSelection(.enabled)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { onPlay() })
+                #endif
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spokenLabel)
                 .accessibilityValue(highlights.nowPlaying == nil ? "" : "Now playing")
@@ -187,7 +193,7 @@ struct TurnRow: View, Equatable {
                     .accessibilitySortPriority(3)
                     .staticTextOnMac()
             } else if showsSpeaker, let speaker {
-                Button { onChip() } label: {
+                Button { onName(speaker) } label: {
                     Text(speaker.chipStyle == .suggested ? "\(speaker.chipName)?" : speaker.chipName)
                         .font(DS.Typo.meta.weight(Self.nameWeight(speaker)))
                         .foregroundStyle(Self.nameColour(speaker))
@@ -198,7 +204,7 @@ struct TurnRow: View, Equatable {
                 .buttonStyle(.plain)
                 .padding(.vertical, hitBleed)   // a 44 pt hit area on a 20 pt line
                 .accessibilityLabel(TranscriptSpeakersLine.chipLabel(speaker))
-                .accessibilityHint(chipHint(speaker))
+                .accessibilityHint(nameHint(speaker))
                 .accessibilityIdentifier(AX.Transcript.turnChip(index))
                 .accessibilitySortPriority(3)
             }
@@ -235,7 +241,7 @@ struct TurnRow: View, Equatable {
             .foregroundStyle(isPlayingTurn ? DS.Colour.accentText : DS.Colour.tertiary)
             .lineLimit(1)
             .fixedSize()
-        if canPlay {
+        if canPlay || Self.timeAlwaysPlays {
             Button { onPlay() } label: {
                 label
                     .frame(minWidth: dynamicTypeSize.isAccessibilitySize ? DS.Space.hit : Self.timeColumn,
@@ -245,7 +251,7 @@ struct TurnRow: View, Equatable {
             .buttonStyle(.plain)
             .padding(.vertical, hitBleed)
             .accessibilityLabel(spokenTime)
-            .accessibilityHint("Plays from here")
+            .accessibilityHint(canPlay ? "Plays from here" : "")
             .accessibilityIdentifier(AX.Transcript.turnTimestamp(index))
             .accessibilitySortPriority(1)
         } else {
@@ -305,6 +311,35 @@ struct TurnRow: View, Equatable {
     static func nameWeight(_ s: TranscriptSpeaker) -> Font.Weight {
         s.chipStyle == .unnamed ? .regular : .semibold
     }
+
+    /// The name's button. iPhone: the speaker (profile or naming), as before. Mac: a voice that still needs a name
+    /// opens naming; a named or recognised person's name plays from this turn, as the time does (their page is in
+    /// the chip's menu, Open Karan).
+    private func onName(_ speaker: TranscriptSpeaker) {
+        #if os(macOS)
+        switch speaker.chipStyle {
+        case .unnamed, .suggested: onChip()
+        case .filled: onPlay()
+        }
+        #else
+        onChip()
+        #endif
+    }
+
+    private func nameHint(_ s: TranscriptSpeaker) -> String {
+        #if os(macOS)
+        if case .filled = s.chipStyle { return "Plays from here" }
+        #endif
+        return chipHint(s)
+    }
+
+    /// Mac: the time is always a button (without the audio here it pulses the audio line, as a click on the turn
+    /// did). iPhone: a button only while the turn can play; the whole turn takes the tap otherwise.
+    #if os(macOS)
+    static let timeAlwaysPlays = true
+    #else
+    static let timeAlwaysPlays = false
+    #endif
 
     private func chipHint(_ s: TranscriptSpeaker) -> String {
         switch s.chipStyle {

@@ -293,7 +293,7 @@ struct CallPromptCopyTests {
     }
 
     @Test func everyOtherString() {
-        #expect(CallPromptCopy.namePlaceholder == "Meeting name (optional)")
+        #expect(CallPromptCopy.namePlaceholder == "Recording name (optional)")
         #expect(CallPromptCopy.notNow == "Not Now")
         #expect(CallPromptCopy.record == "Record")
         #expect(CallPromptCopy.settingsHeader == "Calls")

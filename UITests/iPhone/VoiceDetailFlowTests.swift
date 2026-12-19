@@ -13,10 +13,12 @@ final class VoiceDetailFlowTests: FlowTestCase {
 
     @MainActor func testSamplesAppearancesAndAutoLabelToggle() {
         let app = launchKaran()
-        app.portBExpandAllSampleGroups()
-        app.assertCount(2, of: AX.Person.sample)
+        // "Recent recordings" (the old "Appears in", same ids) is above Advanced since the glass build of 2026-12-19;
+        // the samples and Auto-label are inside it.
         app.scrollTo(AX.Person.appearsIn(1))
         XCTAssertTrue(app.element(AX.Person.appearsIn(0)).exists)
+        app.portBExpandAllSampleGroups()
+        app.assertCount(2, of: AX.Person.sample)
 
         let toggle = app.scrollTo(AX.Person.autoLabel)
         XCTAssertTrue(toggle.isOn, "Auto-label starts on")
@@ -59,6 +61,7 @@ final class VoiceDetailFlowTests: FlowTestCase {
 
     @MainActor func testForgetKeepsNameInPastTranscripts() {
         let app = launchKaran()
+        app.openPersonAdvanced()
         app.scrollTo(AX.Person.forget).press()
         app.waitFor(AX.Person.forgetConfirm).press()
         // The page closes itself, back to home.

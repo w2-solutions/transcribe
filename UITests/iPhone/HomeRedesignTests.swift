@@ -38,12 +38,14 @@ final class HomeRedesignTests: FlowTestCase {
         XCTAssertFalse(app.element("home.groupBy").exists, "No Group by control")
     }
 
-    /// The inline ask: Yes names the voice, says "Saved as Priya", and the ask goes.
+    /// The inline ask: Yes names the voice, shows the naming payoff toast ("Priya · … turns labelled. …", which
+    /// replaced "Saved as Priya" in the glass build of 2026-12-19), and the ask goes.
     @MainActor func testAskYesSavesTheName() {
         let app = launch()
         app.waitFor(AX.Home.rowAsk(0), timeout: 30)
         app.waitFor(AX.Home.rowAskYes(0)).press()
-        Wait.label(app.waitFor(AX.Home.askToast), contains: "Saved as Priya")
+        Wait.until(app.waitFor(AX.NamingCoach.payoffToast), "value CONTAINS %@ OR label CONTAINS %@", "Priya", "Priya")
+        XCTAssertFalse(app.element(AX.Home.askToast).exists, "The payoff toast replaces “Saved as Priya”")
         app.waitForGone(AX.Home.rowAsk(0))
         XCTAssertFalse(app.element(AX.Home.askUndo).exists, "No Undo after Yes or No")
     }

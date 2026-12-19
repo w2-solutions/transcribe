@@ -80,8 +80,9 @@ final class ModelListFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro")
         Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. qwen3:14b")
-        app.portBBackToSettingsRoot()
-        Wait.until(app.scrollTo(AX.Settings.row("models")), "value CONTAINS %@", "Apple’s model on MacBook Pro")
+        // Glass build: Models is under Summaries & Models, whose Models row names the first ready model.
+        app.goBack()
+        Wait.until(app.scrollTo(AX.Summaries.uses), "value CONTAINS %@", "Apple’s model on MacBook Pro")
     }
 
     /// The row's ⋯ menu removes it and the notes say how to bring it back; Add Model, the card's last row, lists it
@@ -143,9 +144,8 @@ final class ModelListFlowTests: FlowTestCase {
     /// Reset to default fills in the default, Save stores it and goes back, and the row reads Default.
     @MainActor func testInstructionsResetAndSave() {
         let app = launchSettings()
-        // The instructions are on Summaries since 2026-12-18 (the list is on Models).
-        app.portBBackToSettingsRoot()
-        app.portBOpenSettingsRow("summaries")
+        // Glass build: Models is under Summaries & Models, and the instructions are on that page, one step back.
+        app.goBack()
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Custom")
         app.element(AX.Summaries.instructionsRow).press()
         app.waitFor(AX.Summaries.instructionsPage)

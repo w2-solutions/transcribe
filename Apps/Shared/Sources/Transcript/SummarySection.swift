@@ -25,6 +25,9 @@ struct SummarySection: View {
     let recording: Recording
     /// Opens the chat (iPhone only, and only while chat is available). Nil: no button.
     var onChat: (() -> Void)? = nil
+    /// The Mac inspector's Summary tab (board Main): it has the tab to itself, so it opens whole, and its heading says
+    /// what made it instead of "Summary" again.
+    var fillsTab = false
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Not remembered: the transcript view is made again for every recording (and every opening).
@@ -57,7 +60,7 @@ struct SummarySection: View {
                 // Read by the iPhone UI tests; on the Mac a group publishes no value, so they read `Summary.state`.
                 .accessibilityValue(model.slug)
                 .accessibilityIdentifier(AX.Transcript.Summary.section)
-                .padding(.top, 10)
+                .padding(.top, fillsTab ? 0 : 10)
                 .padding(.bottom, 6)
                 .transition(.opacity)
         }
@@ -97,8 +100,10 @@ struct SummarySection: View {
     @ViewBuilder
     private func header(_ model: SummarySectionModel, menu: SummaryModelMenu, layout: BodyLayout?) -> some View {
         let canToggle = layout?.expandable ?? false
-        let row = SummaryCardHeader(title: SummaryCopy.sectionTitle) {
-            HStack(spacing: 6) {
+        let row = SummaryCardHeader(title: fillsTab ? "" : SummaryCopy.sectionTitle) {
+            // In the inspector's tab "qwen3:14b · your other Mac", Collapse All and the chevron were 2 pt wider than
+            // the tab at 6 pt apart, and the model's line broke in two; Collapse All pads itself 4 pt a side.
+            HStack(spacing: fillsTab ? 2 : 6) {
                 if let status = model.status, status.inHeader {
                     headerStatus(status)
                 }
@@ -106,6 +111,7 @@ struct SummarySection: View {
                 // What made it, and "Summarise again with", at the top rather than in a footer.
                 if model.summary != nil { provenance(model, menu: menu) }
                 #endif
+                if fillsTab { Spacer(minLength: 0) }
                 if let summary = model.summary, let layout, layout.isExpanded, SummaryLists.hasLists(summary) {
                     SummaryCollapseAll(keys: SummaryLists.allKeys(summary), closed: $closed)
                         .accessibilityIdentifier(AX.Transcript.Summary.collapseAll)
@@ -130,7 +136,7 @@ struct SummarySection: View {
                 .font(DS.Typo.caption.weight(.bold))
                 .foregroundStyle(DS.Colour.secondary)
                 .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                .frame(minWidth: 24, minHeight: 20)
+                .frame(minWidth: 24, minHeight: 20, alignment: Self.chevronAlignment)
                 .phoneHitHeight(drawn: 20)
         }
         .buttonStyle(.plain)
@@ -139,6 +145,16 @@ struct SummarySection: View {
         .accessibilityValue(isExpanded ? SummaryCopy.expanded : SummaryCopy.collapsed)
         .accessibilityHint(isExpanded ? "" : (hint ?? ""))
         .accessibilityIdentifier(AX.Transcript.Summary.header)
+    }
+
+    /// The Mac draws the chevron at its target's trailing edge, on the right edge of the overview and the lists' cards
+    /// under it (centred it sat 7 pt inside them); the iPhone keeps it centred in its touch target.
+    private static var chevronAlignment: Alignment {
+        #if os(macOS)
+        .trailing
+        #else
+        .center
+        #endif
     }
 
     /// The Mac opens a wide card expanded, as its board draws it: the first time the card is measured wide, before the
@@ -150,7 +166,7 @@ struct SummarySection: View {
         #else
         let isMac = false
         #endif
-        if SummaryCardLayout.startsExpanded(isMac: isMac, newHome: true, cardWidth: Double(cardWidth)) {
+        if fillsTab || SummaryCardLayout.startsExpanded(isMac: isMac, newHome: true, cardWidth: Double(cardWidth)) {
             startDecided = true
             expanded = true
         }
@@ -201,17 +217,25 @@ struct SummarySection: View {
         return SummaryOwnerColours.table(named.map { (name: $0.displayName, slot: slots[$0.key] ?? $0.colourSlot) })
     }
 
-    /// The lead paragraph. Limited: three lines, the last fading when the overview goes on, no text selection, and
+    /// The collapsed overview's lines: two on the iPhone (glass build of 2026-12-19, board P-Transcript), three on
+    /// the Mac.
+    #if os(iOS)
+    static let collapsedLines = 2
+    #else
+    static let collapsedLines = 3
+    #endif
+
+    /// The lead paragraph. Limited: `collapsedLines` lines, the last fading when the overview goes on, no text selection, and
     /// (with more to show) a tap expands it. Otherwise every line, selectable. Its heights whole and at three lines are
     /// measured behind it.
     @ViewBuilder
     private func overviewText(_ overview: String, limited: Bool, fades: Bool, tapExpands: Bool) -> some View {
-        let text = SummaryOverviewText(text: overview, lineLimit: limited ? 3 : nil, fades: fades)
+        let text = SummaryOverviewText(text: overview, lineLimit: limited ? Self.collapsedLines : nil, fades: fades)
             .background(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     SummaryOverviewText(text: overview, lineLimit: nil, fades: false)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wholeHeight = $0 }
-                    SummaryOverviewText(text: overview, lineLimit: 3, fades: false)
+                    SummaryOverviewText(text: overview, lineLimit: Self.collapsedLines, fades: false)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cutHeight = $0 }
                 }
                 .hidden()
@@ -425,18 +449,20 @@ struct SummaryCardHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(SummaryStyle.heading)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(SummaryStyle.heading)
-                    .foregroundStyle(SummaryStyle.headingColour)
-                    .accessibilityAddTraits(.isHeader)
-                    .staticTextOnMac()
+            if !title.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: systemImage)
+                        .font(SummaryStyle.heading)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(SummaryStyle.heading)
+                        .foregroundStyle(SummaryStyle.headingColour)
+                        .accessibilityAddTraits(.isHeader)
+                        .staticTextOnMac()
+                }
+                Spacer(minLength: 8)
             }
-            Spacer(minLength: 8)
             trailing
         }
         .frame(minHeight: 22)

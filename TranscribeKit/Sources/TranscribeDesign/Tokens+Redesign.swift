@@ -19,6 +19,21 @@ enum RedesignHex {
     static let nowGreyLight = 0.08, nowGreyDark = 0.10
     static let sharedOutlineLight = 0.16, sharedOutlineDark = 0.22
     static let railLight = 0.10, railDark = 0.12
+
+    // The glass build of 2026-12-19 (boards Main, S-Mac-Overview; kit `glass.css`).
+    /// The three soft tints of `glassWash()` (the kit's `.g-wash`): the icon's cyan and purple, and the accent.
+    static let washCyan: UInt32 = 0x0094B8, washPurple: UInt32 = 0x7E5BB8, washBlue: UInt32 = 0x2457F5
+    static let washCyanLight = 0.16, washCyanDark = 0.22
+    static let washPurpleLight = 0.15, washPurpleDark = 0.24
+    static let washBlueLight = 0.07, washBlueDark = 0.08
+    /// The plain surface under a glass sidebar or inspector (55 %), so its words keep their contrast over the wash.
+    static let glassUnderlay = 0.55
+    /// A status dot that says "on" (the kit's `--ok`); a dot, never text.
+    static let statusOnLight: UInt32 = 0x1E7F47, statusOnDark: UInt32 = 0x4CC38A
+    /// A destructive pill's own faint fill, under `destructive` text.
+    static let destructiveFillLight = 0.08, destructiveFillDark = 0.12
+    /// A key cap is `neutralFill`; on a dark screen 14 % white; on the record capsule 18 % black.
+    static let keyCapOnDark = 0.14, keyCapOnRecord = 0.18
 }
 
 public extension DS.Colour {
@@ -48,6 +63,24 @@ public extension DS.Colour {
     /// Text on an `accent` fill (the inline ask's "Yes"): white in light mode (5.6:1); near-black in dark mode, where
     /// white on the lighter accent is only 3.5:1 (ink is 5.5:1).
     static let onAccent = Color.adaptive(light: Color(hex: RedesignHex.onAccentLight), dark: Color(hex: RedesignHex.onAccentDark))
+}
+
+public extension DS.Colour {
+    /// `glassWash()`'s tints, strongest at their centres (cyan top left, purple bottom left, accent top right).
+    static let washCyan = Color.adaptive(light: Color(hex: RedesignHex.washCyan, opacity: RedesignHex.washCyanLight),
+                                         dark: Color(hex: RedesignHex.washCyan, opacity: RedesignHex.washCyanDark))
+    static let washPurple = Color.adaptive(light: Color(hex: RedesignHex.washPurple, opacity: RedesignHex.washPurpleLight),
+                                           dark: Color(hex: RedesignHex.washPurple, opacity: RedesignHex.washPurpleDark))
+    static let washBlue = Color.adaptive(light: Color(hex: RedesignHex.washBlue, opacity: RedesignHex.washBlueLight),
+                                         dark: Color(hex: RedesignHex.washBlue, opacity: RedesignHex.washBlueDark))
+    /// The plain underlay of `GlassSidebar` and `GlassInspector`: `surface` at 55 %.
+    static let glassUnderlay = Color.adaptive(light: Color(hex: RedesignHex.surfaceLight, opacity: RedesignHex.glassUnderlay),
+                                              dark: Color(hex: RedesignHex.surfaceDark, opacity: RedesignHex.glassUnderlay))
+    /// The "on" status dot (green). Only ever a 7 pt dot beside words that say the state: never text, never a fill.
+    static let statusOn = Color.adaptive(light: Color(hex: RedesignHex.statusOnLight), dark: Color(hex: RedesignHex.statusOnDark))
+    /// A destructive pill's fill (`PillButtonStyle(.destructive)`): `destructive` at 8 % (12 % in dark mode).
+    static let destructiveFill = Color.adaptive(light: Color(hex: 0xC62828, opacity: RedesignHex.destructiveFillLight),
+                                                dark: Color(hex: 0xFF6B6B, opacity: RedesignHex.destructiveFillDark))
 }
 
 public extension DS.Radius {

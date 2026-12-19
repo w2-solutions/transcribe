@@ -9,8 +9,10 @@ import TranscribeKit
 /// shortcut, the menu bar item and the call prompt's Record. It asks the pure `RecordStartPlan` what to do with this
 /// Mac's source:
 ///
-/// - `.start`: records; with Transcribe in front (or from inside the app) the Recording window shows, otherwise the HUD
-///   says what started (the shortcut names its key, the menu bar item does not).
+/// - `.start`: records; a start from inside the app shows the recording in the main window's detail pane
+///   (`MacRecordingPane`; glass build of 2026-12-19, `recording-in-place.md`); the shortcut, the menu bar item and the
+///   call prompt with Transcribe in front show the small Recording window, and otherwise the HUD says what started
+///   (the shortcut names its key, the menu bar item does not).
 /// - `.explainFirst`: the main window shows the Mac audio explainer (`explainer`), which then records, records the
 ///   microphone (Microphone Only) or records nothing (Cancel).
 /// - `.startMicrophoneFallback`: the shortcut, the menu bar item or the call prompt with another app in front before the
@@ -76,11 +78,11 @@ final class MacRecordingStarter {
     // MARK: Starting
 
     /// Starts a recording with this Mac's source, from `origin`, titled `title` when one was typed. While a recording
-    /// runs, an in-app origin brings the Recording window to the front instead (the shortcut and the menu bar item stop
-    /// it through `MeetingShortcut`).
+    /// runs, an in-app origin shows it where it is, the pane or the Recording window, instead (the shortcut and the
+    /// menu bar item stop it through `MeetingShortcut`).
     func start(origin: RecordStartOrigin, title: String? = nil) {
         if env.recorder.isActive {
-            if !origin.isBackground { showRecordingWindow() }
+            if !origin.isBackground { showRunningRecording() }
             return
         }
         guard !isStarting, env.recorder.state == .idle else { return }
@@ -156,6 +158,7 @@ final class MacRecordingStarter {
     @discardableResult
     func stop() async -> UUID? {
         guard let id = try? await env.recorder.stop() else { return nil }
+        MacHomeState.shared.liveChatOpen = false
         router.isRecordingPresented = false
         // The main window's `onChange` closes the Recording window, but only while the main window is open.
         opener.dismiss("recording")
@@ -183,10 +186,63 @@ final class MacRecordingStarter {
         explainer = ExplainerRequest(mode: mode)
     }
 
+    /// Shows the recording that just started. In-app origins (the Record capsule, the menus, a launch route): the main
+    /// window's detail pane. The shortcut, the menu bar item and the call prompt: the small Recording window, so the
+    /// main window is left as it was.
+    private func showRecording(origin: RecordStartOrigin) {
+        if origin.isBackground {
+            showRecordingWindow()
+        } else {
+            showRecordingPane()
+        }
+    }
+
+    /// The recording that is running, where it already shows: the detail pane, or the Recording window after Pop Out
+    /// or a start from the shortcut, the menu bar item or a call prompt. Never both (the Now card's recording line).
+    func showRunningRecording() {
+        guard env.recorder.isActive else { return }
+        switch MacHomeState.shared.recordingPlacement {
+        case .pane: showRecordingPane()
+        case .window: showRecordingWindow()
+        }
+    }
+
+    private func showRecordingPane() {
+        let home = MacHomeState.shared
+        home.recordingPlacement = .pane
+        home.show(.recordings)
+        selection.showsLiveRecording = true
+        // The main window may be closed.
+        opener.open("main")
+    }
+
     private func showRecordingWindow() {
+        let home = MacHomeState.shared
+        home.recordingPlacement = .window
+        home.liveChatOpen = false
+        selection.showsLiveRecording = false
         router.presentRecording()
         // The main window may be closed, and it is what turns `isRecordingPresented` into a window.
         opener.open("recording")
+    }
+
+    // MARK: Pop Out and back
+
+    /// The pane's Pop Out: the recording moves to the small Recording window and the detail pane goes back to the
+    /// selected transcript. The chat over the live text closes with the pane (it is never saved).
+    func popOut() {
+        guard env.recorder.isActive else { return }
+        showRecordingWindow()
+    }
+
+    /// The window's "Show in Transcribe": the recording moves into the main window's detail pane and the Recording
+    /// window closes.
+    func showInApp() {
+        guard env.recorder.isActive else { return }
+        router.isRecordingPresented = false
+        opener.dismiss("recording")
+        if !NSApplication.shared.isActive { NSApplication.shared.activate() }
+        showRecordingPane()
     }
 
     private func run(_ sources: CaptureSources, origin: RecordStartOrigin, fallback: Bool, title: String? = nil) {
@@ -198,11 +254,14 @@ final class MacRecordingStarter {
             do {
                 let id = try await env.recorder.start(sources: sources)
                 if let title { name(id, title) }
+                // A start from another app shows no screen: should the pane be asked for later, it is the window's
+                // "Show in Transcribe" or the capturing row that moves it.
+                if origin.isBackground { MacHomeState.shared.recordingPlacement = .window }
                 if fallback {
                     env.settings.macAudioFallbackSeen = true
                     hud.show(DictationHUD.recordingMicrophoneFallback)
                 } else if !origin.isBackground || NSApplication.shared.isActive {
-                    showRecordingWindow()
+                    showRecording(origin: origin)
                 } else if origin == .shortcut {
                     hud.show(DictationHUD.meetingStarted(bindings: shortcutSettings.bindings, source: sources))
                 } else {

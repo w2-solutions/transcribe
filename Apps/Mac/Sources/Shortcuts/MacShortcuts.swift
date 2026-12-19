@@ -26,8 +26,8 @@ final class MacShortcuts {
     @ObservationIgnored let output: any DictationOutput
     /// Every way of starting a recording goes through it (redesign §3.5.3); the shortcut and the menu bar item too.
     let starter: MacRecordingStarter
-    /// The Settings window's selected tab: "Shortcuts…", the sidebar note and the HUD's Accessibility click choose
-    /// Shortcuts.
+    /// The Settings window's selected pane: "Shortcuts…" chooses General (the shortcuts' place since the glass build);
+    /// the Now card's note, the HUD's Accessibility click and Last Dictation's "Word list…" choose Dictation.
     let navigator: MacSettingsNavigator
     @ObservationIgnored private let meeting: MeetingShortcut
     @ObservationIgnored private let env: AppEnvironment
@@ -115,12 +115,21 @@ final class MacShortcuts {
             case .undoLearnedWords: if let problem = wordList.undoLastLearning() { hud.show(problem) }
             }
         }
+        // The call prompt's ⋯ → Call Settings… (`MacCallPrompt` is built without the navigator).
+        MacCallPrompt.showCallSettings = { [weak self] in self?.showSettings(pane: .calls) }
     }
 
-    /// Brings Transcribe forward with Settings open at the Shortcuts tab. With no window's action yet, the main window
+    /// Brings Transcribe forward with Settings open at Dictation, which holds the paste setup and the permission rows
+    /// since the glass build of 2026-12-19 (it was the Shortcuts tab). With no window's action yet, the main window
     /// opens instead (`MacWindowOpener.showSettings`).
     func showShortcutSettings() {
-        showSettings(.shortcuts)
+        showSettings(pane: .dictation)
+    }
+
+    /// Brings Transcribe forward with Settings open at `pane`.
+    func showSettings(pane: MacSettingsPane) {
+        navigator.show(pane)
+        opener.showSettings()
     }
 
     /// Brings Transcribe forward with Settings open at `tab`.

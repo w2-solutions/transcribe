@@ -21,9 +21,9 @@ import SwiftUI
 /// re-renders with the meter.
 public struct RecordKey: View {
     public enum Mode: Equatable, Sendable { case idle, starting, recording, paused, stopping, disabled }
-    /// Hit sizes: hero 84 pt (iPhone), window 64 pt (the recording screen and window), compact 57.6 pt (the Mac main
-    /// window's floating key).
-    public enum Size: Sendable { case hero, window, compact }
+    /// Hit sizes: hero 84 pt (iPhone), window 64 pt (the recording screen and window), compact 57.6 pt (a floating key
+    /// on the Mac), toolbar 44 pt (the Mac's top bar).
+    public enum Size: Sendable { case hero, window, compact, toolbar }
 
     let mode: Mode
     let size: Size
@@ -56,6 +56,7 @@ public struct RecordKey: View {
         case .hero: RecordKeyGeometry.hero
         case .window: RecordKeyGeometry.window
         case .compact: RecordKeyGeometry.compact
+        case .toolbar: RecordKeyGeometry.toolbar
         }
     }
     private var pressed: Bool { (isPressed || forcePressed) && acceptsTaps }

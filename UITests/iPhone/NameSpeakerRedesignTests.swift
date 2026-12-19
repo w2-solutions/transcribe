@@ -38,7 +38,12 @@ final class NameSpeakerRedesignTests: FlowTestCase {
         let field = app.waitFor(AX.NameSpeaker.nameField)
         XCTAssertTrue((field.value as? String).map { $0.isEmpty || $0 == "Name" } ?? true, "The field starts empty")
         Wait.enabled(app.element(AX.NameSpeaker.saveButton), false)
-        Wait.label(app.waitFor(AX.NameSpeaker.discardNote), contains: "\u{201C}Speaker 4\u{201D}")
+        // A plain unnamed voice opens with More options closed (glass build of 2026-12-19): Discard Voice and its note
+        // are inside.
+        XCTAssertFalse(app.element(AX.NameSpeaker.discardNote).exists, "More options starts closed")
+        app.openNameSheetMoreOptions()
+        Wait.label(app.scrollTo(AX.NameSpeaker.discardNote), contains: "\u{201C}Speaker 4\u{201D}")
+        app.scrollTo(AX.NameSpeaker.nameField, up: false)
         field.press()
         field.typeText("Dana")
         Wait.enabled(app.element(AX.NameSpeaker.saveButton), true)

@@ -67,11 +67,9 @@ struct MacTimelineRow: View {
 
     private var liveRow: some View {
         let selected = isSelected
-        return HStack(alignment: .top, spacing: 0) {
-            TimelineRail(time: row.time, spaceName: row.spaceName, spaceID: AX.Home.rowSpace(index))
-            TimelineCard(style: row.item.isShared ? .outlined : .filled, isSelected: selected) {
-                cardLines
-            }
+        // Board Main: no time column. The time, the length and the space are the card's last line.
+        return TimelineCard(style: row.item.isShared ? .outlined : .filled, isSelected: selected) {
+            cardLines
         }
         .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
@@ -116,7 +114,7 @@ struct MacTimelineRow: View {
                 PersonDisc(initial: sender.initial, slot: sender.slot, diameter: 18)
                 Text(sender.marker)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(SpeakerPalette.mark(slot: sender.slot))
+                    .foregroundStyle(SpeakerPalette.colour(slot: sender.slot).text)
                     .lineLimit(1)
                 if row.isUnseen { UnseenDot(id: AX.Home.rowUnseen(index)) }
             }
@@ -129,13 +127,19 @@ struct MacTimelineRow: View {
                 .lineLimit(1)
                 .accessibilityIdentifier(AX.Home.rowTitle(index))
                 .staticTextOnMac()
-            Spacer(minLength: 6)
-            Text(row.duration)
-                .font(.system(size: 12))
-                .monospacedDigit()
-                .foregroundStyle(DS.Colour.secondary)
+            Spacer(minLength: 0)
         }
-        if let status, let text = status.text {
+        // Behind the title, not a line of the card: as a line it and its gap added 6 pt under the last one, so a
+        // row's words sat 17.5 pt above its lower edge and 13.5 pt under its upper one.
+        .background(alignment: .topLeading) { statusProbe }
+        if status == .recording {
+            HStack(spacing: 6) {
+                Circle().fill(DS.Colour.record).frame(width: 7, height: 7).accessibilityHidden(true)
+                Text(LibraryRowStatus.recordingText)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(DS.Colour.recordStrong)
+            }
+        } else if let status, let text = status.text {
             Text(text)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(status == .failed ? DS.Colour.warningText : DS.Colour.secondary)
@@ -163,8 +167,8 @@ struct MacTimelineRow: View {
         }
         if let pass = livePass {
             passLine(pass)
-        } else if !row.people.isEmpty || row.primaryTagID != nil {
-            peopleLine
+        } else {
+            metaLine
         }
         if let ask = row.ask {
             InlineAskBar(question: ask.question, id: AX.Home.rowAsk(index), noID: AX.Home.rowAskNo(index),
@@ -172,7 +176,6 @@ struct MacTimelineRow: View {
                          onNo: { actions.answer(ask, .no, env: env) },
                          onYes: { actions.answer(ask, .yes, env: env) })
         }
-        statusProbe
     }
 
     /// The AI pass running on this recording ("Picking tags…", `redo-pass.md`), in the people line's place.
@@ -198,19 +201,24 @@ struct MacTimelineRow: View {
         .accessibilityIdentifier(AX.Home.rowPass(index))
     }
 
-    private var peopleLine: some View {
+    /// The people's discs (read as "Karan and Liam"), "4:10 pm · 42 min · Work", and the primary tag at the right.
+    private var metaLine: some View {
         HStack(spacing: 6) {
             if !row.people.isEmpty {
                 PeopleStack(discs: row.people.enumerated().map { i, p in
                     PeopleStack.Disc(id: "\(i)", initial: p.isNamed ? p.initial : nil, slot: p.slot ?? 0)
                 })
-                Text(row.peopleLine)
-                    .font(.system(size: 12))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier(AX.Home.rowPeople(index))
-                    .staticTextOnMac()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.peopleLine)
+                .accessibilityIdentifier(AX.Home.rowPeople(index))
+                .staticTextOnMac()
+                .help(row.peopleLine)
             }
+            timeAndSpace
+                .font(.system(size: 12))
+                .foregroundStyle(DS.Colour.secondary)
+                .lineLimit(1)
+                .layoutPriority(1)   // before the gap and the tag, so a short space name is never cut
             Spacer(minLength: 4)
             if let id = row.primaryTagID, let tag = tagsByID[id] {
                 HStack(spacing: 4) {
@@ -221,11 +229,54 @@ struct MacTimelineRow: View {
                             .foregroundStyle(DS.Colour.secondary)
                     }
                 }
+                .fixedSize()   // a long space name gives way, not the tag
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(tagNames.joined(separator: ", "))
                 .accessibilityIdentifier(AX.Home.rowTags(index))
             }
         }
+    }
+
+    /// "4:10 pm · 42 min · Work": whole while it fits; else the space's name cut short, while at least 44 pt of it
+    /// show; else without it (in a narrow list it was cut to "· …", which says nothing). Left out, its name stays for
+    /// VoiceOver and the tests.
+    @ViewBuilder private var timeAndSpace: some View {
+        // Not while it is being recorded: the length is not known yet.
+        let time = Text(row.duration.isEmpty || status == .recording ? row.time : row.time + " · " + row.duration)
+            .monospacedDigit()
+        if let space = row.spaceName {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    time.fixedSize()
+                    Text(" · ").fixedSize().accessibilityHidden(true)
+                    spaceName(space).fixedSize()
+                }
+                HStack(spacing: 0) {
+                    time.fixedSize()
+                    Text(" · ").fixedSize().accessibilityHidden(true)
+                    spaceName(space)
+                        .truncationMode(.tail)
+                        .frame(minWidth: 44, idealWidth: 44, maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 0) {
+                    time.fixedSize()
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .accessibilityElement()
+                        .accessibilityAddTraits(.isStaticText)
+                        .accessibilityLabel("Space, \(space)")
+                        .accessibilityIdentifier(AX.Home.rowSpace(index))
+                }
+            }
+        } else {
+            time.fixedSize()
+        }
+    }
+
+    private func spaceName(_ space: String) -> some View {
+        Text(space)
+            .accessibilityLabel("Space, \(space)")
+            .accessibilityIdentifier(AX.Home.rowSpace(index))
     }
 
     /// `home.row.<i>.status`: the old card status (new | ready | processing | waiting | failed | recording) as a

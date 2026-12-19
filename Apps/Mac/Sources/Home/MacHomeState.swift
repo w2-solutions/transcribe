@@ -8,6 +8,10 @@ import TranscribeKit
 /// (the menu bar), like `MacSelection`, so the View menu's Recordings ⌘1 / People ⌘2, Manage Spaces… and Manage Tags…
 /// reach the window without a new environment value from `TranscribeMacApp`. In memory only: the search is gone at the
 /// next launch, as the old Mac search was. The switcher's space is `AppSettings`'.
+/// Where a running recording shows on the Mac (glass build of 2026-12-19): in the main window's detail pane, or in
+/// the small recording window (after Pop Out, or a start from the shortcut, the menu bar item or a call prompt).
+enum MacRecordingPlacement { case pane, window }
+
 @MainActor @Observable
 final class MacHomeState {
     static let shared = MacHomeState()
@@ -33,6 +37,25 @@ final class MacHomeState {
 
     /// The list's width while its divider is dragged (`MacListDivider`); `AppSettings.macListWidth` otherwise.
     var draggedListWidth: CGFloat?
+
+    /// Where the running recording shows: `.window` after Pop Out or a start from the shortcut, the menu bar item or
+    /// a call prompt (`MacRecordingStarter`).
+    var recordingPlacement: MacRecordingPlacement = .pane
+    /// Chat (⌘J) on the recording pane is open (`MacRecordingPane`).
+    var liveChatOpen = false
+    /// Help → Get Started: the detail pane shows `MacFirstLaunchPane` until a recording is chosen.
+    var getStartedRequested = false
+    /// The search field has the focus or holds a query: the scope bar shows (`MacSearchScopeBar`).
+    var searchActive = false
+    /// The search field has the keyboard focus (`MacHomeSearchText` keeps it in step).
+    var searchFieldFocused = false
+    /// The pointer is over the scope bar: it stays while one of its menus is used, even if the field lost the focus.
+    var scopeBarHovered = false
+    /// Bumped to take the keyboard focus out of the search field (the scope bar's Clear).
+    var searchBlurRequest = 0
+    /// How many rows the timeline shows while a search narrows it; nil with no search. Set by `MacTimelineColumn`,
+    /// read by the scope bar's "3 results".
+    var searchResultCount: Int?
 
     /// Clears the search: every choice and the words.
     func clearSearch() {

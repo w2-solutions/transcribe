@@ -6,7 +6,8 @@ import SwiftUI
 /// runs down to the next row. (Not called `TimelineRow`: that name is TranscribeKit's row model.)
 ///
 /// iPhone: 58 wide (growing with Dynamic Type), the time 16 pt down so it lines up with the card's title, the line 20
-/// in. Mac: 62 wide, 11 pt down, no line.
+/// in. Mac: 70 wide, 11 pt down, the time on one line ("Wed 12:30 pm" shrinks a little), no
+/// joining line.
 ///
 /// The line fills the row's height, so put the rail and the card in an `HStack(alignment: .top)` and give that stack
 /// `.fixedSize(horizontal: false, vertical: true)`: the stack then takes the card's height and offers it to the rail.
@@ -18,12 +19,14 @@ public struct TimelineRail: View {
     let spaceID: String?
 
     #if os(macOS)
-    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 62
+    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 70
+    private static let timeLines = 1
     private static let top: CGFloat = 11
     private static let gap: CGFloat = 2
     public static let showsLineByDefault = false
     #else
     @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 58
+    private static let timeLines = 2
     private static let top: CGFloat = 16
     private static let gap: CGFloat = 6
     public static let showsLineByDefault = true
@@ -47,7 +50,8 @@ public struct TimelineRail: View {
                 .scaledFont(size: 12, relativeTo: .caption)
                 .monospacedDigit()
                 .foregroundStyle(DS.Colour.secondary)
-                .lineLimit(2)
+                .lineLimit(Self.timeLines)
+                .minimumScaleFactor(Self.timeLines == 1 ? 0.85 : 1)
                 .fixedSize(horizontal: false, vertical: true)
                 .modifier(OptionalAccessibilityID(id: timeID))
             if let spaceName {

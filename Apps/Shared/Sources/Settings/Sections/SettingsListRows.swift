@@ -178,21 +178,32 @@ extension SettingsListRow where Leading == EmptyView {
     }
 }
 
-/// A switch row: the title, the switch at the right. Put the control's id on this view.
+/// A switch row: the title (with an optional line under it, the glass build's boards), the switch at the right. Put
+/// the control's id on this view. The line under the title is the switch's VoiceOver hint, not part of its label.
 struct SettingsListToggle: View {
     let title: String
     @Binding var isOn: Bool
     var isEnabled = true
+    var subtitle: String? = nil
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            Text(title)
-                .modifier(SettingsListTitleFont())
-                .foregroundStyle(DS.Colour.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                #if os(macOS)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                #endif
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .modifier(SettingsListTitleFont())
+                    .foregroundStyle(DS.Colour.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .modifier(SettingsListSubtitleFont())
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                }
+            }
+            #if os(macOS)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #endif
         }
         .toggleStyle(.switch)
         #if os(macOS)
@@ -203,6 +214,7 @@ struct SettingsListToggle: View {
         .frame(minHeight: SettingsListMetrics.minHeight)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.5)
+        .accessibilityHint(subtitle ?? "")
     }
 }
 
@@ -216,10 +228,12 @@ struct SettingsListAction: View {
     var role: Role = .accent
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.spacing) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: Self.symbolSize, weight: .semibold))
+                    // The Mac's rows above have a 24 pt disc: the same column, so the words share its edge.
+                    .frame(width: Self.symbolWidth)
                     .accessibilityHidden(true)
             }
             Text(title)
@@ -232,6 +246,16 @@ struct SettingsListAction: View {
         .frame(minHeight: SettingsListMetrics.minHeight)
         .contentShape(Rectangle())
     }
+
+    #if os(macOS)
+    private static let spacing = SettingsListMetrics.spacing
+    private static let symbolSize: CGFloat = 13
+    private static let symbolWidth: CGFloat? = 24
+    #else
+    private static let spacing: CGFloat = 8
+    private static let symbolSize: CGFloat = 15
+    private static let symbolWidth: CGFloat? = nil
+    #endif
 
     private var colour: Color {
         switch role {
@@ -289,8 +313,9 @@ struct SettingsListStatus: View {
 }
 
 /// A pill button inside a card (the iCloud page's "Sync Now" and "Sync Audio Now", side by side): 44 high, accent tint
-/// on a 10 % accent fill (Mac: 24 high, a grey fill, ink text, as the boards' Copy, Details… and Sync Now).
-/// `isDestructive` draws its title in red (the Mac's "Remove iCloud Copy…").
+/// on a 10 % accent fill (Mac: a capsule 28 high, as the kit's `PillButtonStyle` on the Overview and the glass boards'
+/// Copy, Install and Sync Now; a grey fill, ink text). `isDestructive` draws its title in red (the Mac's "Remove
+/// iCloud Copy…", on the faint destructive fill).
 struct SettingsPillButtonStyle: ButtonStyle {
     var isDestructive = false
 
@@ -299,9 +324,12 @@ struct SettingsPillButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(isDestructive ? DS.Colour.destructive : DS.Colour.ink)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(Capsule(style: .continuous)
+                .fill(isDestructive ? DS.Colour.destructiveFill : DS.Colour.neutralFill))
+            .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.6 : 1)
         #else
         configuration.label

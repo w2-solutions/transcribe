@@ -26,3 +26,17 @@ extension AX.Space {
     /// The space sheet's reason line ("Filed in Work, because Karan is a Work person.").
     static let sheetReason = "space.sheet.reason"
 }
+
+// Glass build of 2026-12-19 (`transcript-redesign.md` "Glass build").
+extension AX.Transcript {
+    /// The iPhone bar's Share (opens the share sheet; its label names the first person shared with).
+    static let shareButton = "transcript.shareButton"
+    /// The Mac toolbar's small arrow beside Copy (opens the Copy menu; Copy itself keeps `copyButton`).
+    static let copyMenuArrow = "transcript.copyButton.menu"
+}
+
+extension AX.Transcript.Menu {
+    /// ⋯ ▸ AI (Redo Summary, Tags and Space; Summarise Again; Find Sections).
+    static let ai = "transcript.menu.ai"
+    static let findSections = "transcript.menu.findSections"
+}

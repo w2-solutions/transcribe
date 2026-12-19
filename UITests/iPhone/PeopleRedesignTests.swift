@@ -72,8 +72,12 @@ final class PeopleRedesignTests: FlowTestCase {
         app.waitFor(AX.Person.colour)
         app.waitFor(AX.Person.addToSpace)
         app.waitFor(AX.Person.meSpacesNote)
-        app.scrollTo(AX.Person.samples)
+        // Glass build of 2026-12-19: the tiles and Recent recordings (the old "Appears in" ids), then Advanced, which
+        // holds the samples, Merge and Forget.
+        app.scrollTo(AX.Person.tiles)
         app.scrollTo(AX.Person.appearsIn(0))
+        app.openPersonAdvanced()
+        app.scrollTo(AX.Person.samples)
         app.scrollTo(AX.Person.forget)
         XCTAssertTrue(app.element(AX.Person.merge).exists)
     }
@@ -97,6 +101,7 @@ final class PeopleRedesignTests: FlowTestCase {
     @MainActor func testSampleGroupsExpandOnTap() {
         let app = launchOnPeople()
         openVoice(1, in: app)   // Karan: two sound groups
+        app.openPersonAdvanced()
         let second = app.scrollTo(AX.Person.group(1))
         Wait.value(app.element(AX.Person.group(0)), equals: "expanded")
         Wait.value(second, equals: "collapsed")
@@ -119,6 +124,7 @@ final class PeopleRedesignTests: FlowTestCase {
     @MainActor func testForgetAsksFirstAndCancelKeepsTheVoice() {
         let app = launchOnPeople()
         openVoice(4, in: app)   // Sam
+        app.openPersonAdvanced()
         app.scrollTo(AX.Person.forget).press()
         let confirm = app.waitFor(AX.Person.forgetConfirm)
         XCTAssertTrue(confirm.exists)

@@ -29,3 +29,14 @@ extension AX.People {
         static let discardNote = "mac.people.unnamed.discardNote"
     }
 }
+
+// Glass build of 2026-12-19 (`iphone-glass.md` "Mac People").
+extension AX.People {
+    /// The selected unnamed row's inline field ("Name this person"): Return saves the name and labels every turn.
+    static func unnamedRowField(_ i: Int) -> String { "people.unnamed.row.\(i).field" }
+    /// A suggested row's "No" and "Yes" ("Is this Priya?").
+    static func unnamedRowYes(_ i: Int) -> String { "people.unnamed.row.\(i).yes" }
+    static func unnamedRowNo(_ i: Int) -> String { "people.unnamed.row.\(i).no" }
+    /// The note under the selected unnamed row ("Return saves the name…").
+    static let unnamedFieldNote = "people.unnamed.fieldNote"
+}

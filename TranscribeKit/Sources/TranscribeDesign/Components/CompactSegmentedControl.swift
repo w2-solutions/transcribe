@@ -74,8 +74,10 @@ public struct CompactSegmentedControl<Value: Hashable>: View {
                 .modifier(SegmentFont(size: size, selected: isSelected))
                 .foregroundStyle(isSelected ? DS.Colour.ink : DS.Colour.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, size.padding)
+                // Sharing a width, no title is cut or drawn smaller than the others: each has its words' room first
+                // (`fillsWidth` then divides what is left).
+                .fixedSize(horizontal: fillsWidth, vertical: false)
+                .padding(.horizontal, fillsWidth ? 6 : size.padding)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)
                 .frame(minHeight: size.height)
                 .background {

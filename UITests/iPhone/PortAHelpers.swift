@@ -78,6 +78,14 @@ extension XCUIApplication {
     /// `summaries`, `general`, `about` are rows; `device`, `icloud`, `sharing` are steps of "Where your recordings are".
     @MainActor func portAOpenSettingsPage(_ area: String, file: StaticString = #filePath, line: UInt = #line) {
         portAOpenSettings(file: file, line: line)
+        // Glass build (2026-12-19): the root has no Models row; Models opens from Summaries & Models' "Models" row.
+        if area == "models" {
+            scrollTo(AX.Settings.row("summaries"), file: file, line: line).press()
+            waitFor(AX.Settings.screen, file: file, line: line)
+            scrollTo(AX.Summaries.uses, file: file, line: line).press()
+            waitFor(AX.Models.section, file: file, line: line)
+            return
+        }
         let id = ["device", "icloud", "sharing", "claude"].contains(area) ? AX.Settings.whereStep(area) : AX.Settings.row(area)
         scrollTo(id, file: file, line: line).press()
         waitFor(AX.Settings.screen, file: file, line: line)

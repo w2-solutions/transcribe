@@ -29,7 +29,7 @@ struct ShortcutRecorderField: View {
         let combo = settings.bindings[action]
         let listening = listener.isListening
         let title = ShortcutCopy.title(action)
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             Button { toggleListening() } label: {
                 Text(listening ? (listener.liveModifiers.isEmpty ? ShortcutCopy.typeShortcut : listener.liveModifiers)
                                : combo?.display ?? ShortcutCopy.off)
@@ -37,7 +37,8 @@ struct ShortcutRecorderField: View {
                     .foregroundStyle(listening ? DS.Colour.accentText : combo == nil ? DS.Colour.secondary : DS.Colour.ink)
                     .lineLimit(1)
                     .padding(.horizontal, 12)
-                    .frame(minWidth: 56, minHeight: 26)
+                    // As tall as the rows' pills (`SettingsPillButtonStyle`).
+                    .frame(minWidth: 56, minHeight: 28)
                     .background(Capsule(style: .continuous).fill(listening ? DS.Colour.accentFill : DS.Colour.surface))
                     .overlay {
                         Capsule(style: .continuous)
@@ -62,7 +63,8 @@ struct ShortcutRecorderField: View {
                         .foregroundStyle(DS.Colour.secondary)
                         .frame(width: 18, height: 18)
                         .background(Circle().fill(DS.Colour.neutralFill))
-                        .frame(width: 22, height: 26)
+                        // The disc ends on the card's inset, where the other rows' switches and pills end.
+                        .frame(width: 24, height: 28, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -71,7 +73,7 @@ struct ShortcutRecorderField: View {
                 .accessibilityIdentifier(AX.Shortcuts.clear(action.rawValue))
             } else {
                 // Keeps the capsule where it was when the clear button goes.
-                Color.clear.frame(width: 22, height: 26).accessibilityHidden(true)
+                Color.clear.frame(width: 24, height: 28).accessibilityHidden(true)
             }
         }
         .onDisappear { listener.stop() }

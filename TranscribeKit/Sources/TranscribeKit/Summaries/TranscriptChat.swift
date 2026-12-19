@@ -329,6 +329,21 @@ public final class TranscriptChat {
     }
 }
 
+public extension TranscriptChat {
+    /// Chat while recording (glass build of 2026-12-19, decision 5): gives the chat a newer transcript, for a
+    /// recording whose live text has grown since the chat was made or last asked. The messages stay; the next
+    /// question is answered by a session rebuilt from the kept exchanges over the new transcript. Returns false, and
+    /// changes nothing, while an answer is being made (ask again before the next question). Nothing is saved, and
+    /// nothing here touches the recorder. A chat with no words yet becomes available once the transcript has some.
+    @discardableResult
+    func replaceTranscript(_ transcript: ChatTranscript) -> Bool {
+        guard !isResponding else { return false }
+        engine.replace(transcript: transcript)
+        refreshAvailability()
+        return true
+    }
+}
+
 /// The session side of a chat: the budget, the session and its rebuilds, retrieval, and the carried exchanges. Held
 /// by the chat and, while an answer is made, by its task; it never holds the chat, so dropping the chat ends it.
 @MainActor
@@ -378,9 +393,13 @@ final class ChatEngine {
         }
     }
 
-    let input: Input
+    /// `replace(transcript:)` (chat while recording) is the only thing that changes it after init.
+    private(set) var input: Input
     /// Whether the transcript has any words (a chat without is `.noText`), known before it is built.
-    let hasText: Bool
+    private(set) var hasText: Bool
+    /// The transcript was replaced since the content and the session were built (`replace(transcript:)`): the next
+    /// `prepare()` or answer drops what was built from the old one first (`applyReplacement()`).
+    private(set) var transcriptReplaced = false
     let summary: RecordingSummary?
     let provider: any LanguageProviding
     /// Built at the first `prepare()` or answer (`load()`).
@@ -430,6 +449,29 @@ final class ChatEngine {
         needsRebuild = false
     }
 
+    /// Chat while recording: the transcript grows, so the chat reads a newer one from its next turn on. Only the
+    /// input changes here (cheap, and safe while a stopped turn is still leaving the engine); what was built from the
+    /// old transcript goes at the start of the next `prepare()` or answer, which run one at a time. The finished
+    /// exchanges stay, and the next session is rebuilt from them.
+    func replace(transcript: ChatTranscript) {
+        input = .transcript(transcript)
+        hasText = !transcript.isEmpty
+        transcriptReplaced = true
+    }
+
+    /// Drops what was built from a replaced transcript: its lines and index, the mode and the budget (a longer
+    /// transcript may no longer fit whole), so the next build picks them again from the new one, and carries the
+    /// finished exchanges into the new session (the path a refused tool call takes: `resetMode()`, then
+    /// `build(history: exchanges)`).
+    private func applyReplacement() {
+        guard transcriptReplaced else { return }
+        transcriptReplaced = false
+        content = nil
+        loading = nil
+        resetMode()
+        if session != nil { needsRebuild = true }
+    }
+
     /// Forgets the mode and the budget (and what was built for them), so the next build picks them again, as the first
     /// one did. The session and the finished exchanges stay until that build.
     func resetMode() {
@@ -473,6 +515,7 @@ final class ChatEngine {
     /// Chooses the mode (once) and builds the session, prewarmed.
     func prepare() async throws {
         try Task.checkCancellation()
+        applyReplacement()
         if session == nil { try await build(history: []) }
     }
 
@@ -485,6 +528,7 @@ final class ChatEngine {
     /// (its task cancelled) checks after every wait and changes nothing more.
     func answer(_ question: String, update: @MainActor (String) -> Void) async throws -> Outcome {
         try Task.checkCancellation()
+        applyReplacement()
         if session == nil { try await build(history: []) } else if needsRebuild { try await build(history: exchanges) }
         needsRebuild = true
         try await fitTurn(question)

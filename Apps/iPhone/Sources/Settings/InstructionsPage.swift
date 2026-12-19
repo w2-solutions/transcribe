@@ -42,7 +42,7 @@ private struct InstructionsPageContent: View {
                 }
             }
             .padding(.horizontal, DS.Space.screenInset)
-            .padding(.top, 12)
+            .padding(.top, 10)
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)

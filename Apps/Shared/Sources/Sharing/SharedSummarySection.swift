@@ -24,6 +24,9 @@ struct SharedSummarySection: View {
     let senderName: String
     /// The iPhone's "Chat about this recording", only while chat can run for this copy.
     var onChat: (() -> Void)? = nil
+    /// The Mac inspector's Summary tab: the tab pads its content itself, so the section starts where the user's own
+    /// Summary does (`SummarySection.fillsTab`).
+    var fillsTab = false
 
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,10 +35,11 @@ struct SharedSummarySection: View {
     @State private var senderOpen = false
     @State private var refusal: String?
 
-    init(copy: SharedCopy, senderName: String, onChat: (() -> Void)? = nil) {
+    init(copy: SharedCopy, senderName: String, onChat: (() -> Void)? = nil, fillsTab: Bool = false) {
         self.copy = copy
         self.senderName = senderName
         self.onChat = onChat
+        self.fillsTab = fillsTab
         let id = ReceivedSummaryID.id(ownerKey: copy.ownerKey, recordingID: copy.recordingID)
         _own = Query(filter: #Predicate<ReceivedSummary> { $0.id == id })
     }
@@ -94,7 +98,7 @@ struct SharedSummarySection: View {
             }
         }
         .summaryCard()
-        .padding(.top, 10)
+        .padding(.top, fillsTab ? 0 : 10)
         .padding(.bottom, 6)
         .overlay(alignment: .topLeading) {
             // UI tests: the eligibility check has finished, so Summarise shows now if it ever will.
@@ -271,16 +275,35 @@ struct SharedSummaryBody: View {
                     .staticTextOnMac()
             }
             SummaryLists(summary: summary, closed: $closed)
+            #if os(macOS)
+            // One line, as the user's own summary's heading row: what made it at the left, Collapse All at the lists'
+            // right edge (under the lists on a line of its own it began 4 pt in from them, by its own padding).
+            if provenance != nil || SummaryLists.hasLists(summary) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    provenanceLine
+                    Spacer(minLength: 0)
+                    if SummaryLists.hasLists(summary) {
+                        SummaryCollapseAll(keys: SummaryLists.allKeys(summary), closed: $closed)
+                            .padding(.trailing, -4)
+                    }
+                }
+            }
+            #else
             if SummaryLists.hasLists(summary) {
                 SummaryCollapseAll(keys: SummaryLists.allKeys(summary), closed: $closed)
             }
-            if let provenance {
-                SummaryProvenanceLabel(text: provenance.line, isMenu: false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(provenance.spoken)
-                    .optionalAccessibilityIdentifier(provenanceID)
-                    .staticTextOnMac()
-            }
+            provenanceLine
+            #endif
+        }
+    }
+
+    @ViewBuilder private var provenanceLine: some View {
+        if let provenance {
+            SummaryProvenanceLabel(text: provenance.line, isMenu: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(provenance.spoken)
+                .optionalAccessibilityIdentifier(provenanceID)
+                .staticTextOnMac()
         }
     }
 }

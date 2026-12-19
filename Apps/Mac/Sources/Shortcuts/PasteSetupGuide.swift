@@ -5,7 +5,9 @@ import TranscribeKit
 /// Settings → Shortcuts' guided setup for pasting, shown under the Accessibility row while pasting is not allowed:
 /// three numbered steps (open the pane, turn Transcribe on, come back), a live status line, and Relaunch Transcribe
 /// once the user has come back and macOS still says no (`PasteSetup` has the rules). Once allowed it gives way to a
-/// one-line "Pasting is on. Try it…". It is a row of the Shortcuts pane's Permissions `ListCard`, which insets it.
+/// one-line "Pasting is on. Try it…". It is a row of the Shortcuts pane's Permissions `ListCard`, which insets it. Its
+/// words are set as the card's other rows (13 pt titles, 12 pt under them: `DS.Typo.meta` is 10 pt on the Mac), and its
+/// buttons are the pane's pills: Open Accessibility Settings the one accent action, the others grey.
 struct PasteSetupGuide: View {
     @Environment(ShortcutPermissions.self) private var permissions
     @Environment(ShortcutSettings.self) private var settings
@@ -17,24 +19,29 @@ struct PasteSetupGuide: View {
             if stage == .allowed {
                 Label(PasteSetupCopy.done(holdShortcut: settings.bindings.dictateHold?.display),
                       systemImage: "checkmark.circle.fill")
-                    .font(DS.Typo.meta).foregroundStyle(DS.Colour.accentText)
+                    .modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.accentText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(AX.Shortcuts.pasteDone)
             } else {
-                Text(PasteSetupCopy.title).modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
-                Text(PasteSetupCopy.intro).modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                // The title with its line under it, 1 pt apart as in every other row of the card.
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(PasteSetupCopy.title).modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
+                    Text(PasteSetupCopy.intro).modifier(SettingsListSubtitleFont())
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 step(1, PasteSetupCopy.step1) {
                     Button(stage == .notStarted ? PasteSetupCopy.openSettings : PasteSetupCopy.openSettingsAgain) {
                         openSettings()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(PillButtonStyle(.primary))
+                    .fixedSize()
                     .accessibilityIdentifier(AX.Shortcuts.pasteOpenSettings)
                 }
                 step(2, PasteSetupCopy.step2) {
                     Button(PasteSetupCopy.showInFinder) { permissions.revealAppInFinder() }
-                        .controlSize(.small)
+                        .buttonStyle(SettingsPillButtonStyle())
+                        .fixedSize()
                         .accessibilityIdentifier(AX.Shortcuts.pasteShowInFinder)
                 }
                 step(3, PasteSetupCopy.step3) { EmptyView() }
@@ -52,19 +59,21 @@ struct PasteSetupGuide: View {
         case .waiting:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(PasteSetupCopy.waiting).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                Text(PasteSetupCopy.waiting).modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(AX.Shortcuts.pasteStatus)
         case .offerRelaunch:
             VStack(alignment: .leading, spacing: 6) {
                 Text(shortcuts.isCapturing ? PasteSetupCopy.relaunchBusy : PasteSetupCopy.relaunchHint)
-                    .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                    .modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(AX.Shortcuts.pasteStatus)
                 Button(PasteSetupCopy.relaunch) { AppRelauncher.relaunch() }
-                    .controlSize(.small)
+                    .buttonStyle(SettingsPillButtonStyle())
+                    .fixedSize()
                     .disabled(shortcuts.isCapturing)
+                    .opacity(shortcuts.isCapturing ? 0.5 : 1)
                     .accessibilityIdentifier(AX.Shortcuts.pasteRelaunch)
             }
         case .notStarted, .allowed:
@@ -76,12 +85,12 @@ struct PasteSetupGuide: View {
                                        @ViewBuilder accessory: () -> Accessory) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("\(number)")
-                .font(DS.Typo.meta.weight(.semibold)).foregroundStyle(DS.Colour.accentText)
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.Colour.accentText)
                 .frame(width: 18, height: 18)
                 .background(Circle().fill(DS.Colour.accentFill))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(text).font(DS.Typo.meta).foregroundStyle(DS.Colour.ink)
+                Text(text).modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 accessory()
             }

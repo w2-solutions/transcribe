@@ -161,7 +161,7 @@ struct TabShell: View {
             .glassEffect(.regular, in: .capsule)
             recordKey
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DS.Space.screenInset)
         .padding(.bottom, 4)
         .background(alignment: .bottom) {
             // The list fades out under the bar (board Main: 150 pt).

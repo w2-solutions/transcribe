@@ -54,6 +54,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         assertNoAlwaysOnCard(app, "No always-on card while always-on is off")
         app.portBChooseFromRecordMenu("Always-On Listening…")
         app.waitFor(AX.AlwaysOn.consentSheet)
+        XCTAssertFalse(app.element(AX.Recording.screen).exists, "The menu item records nothing")
         XCTAssertFalse(app.element(AX.Mac.recordingWindow).exists, "The menu item records nothing")
         app.button(AX.AlwaysOn.consentTurnOn, title: "Turn On").click()
         app.waitForGone(AX.AlwaysOn.consentSheet)
@@ -224,6 +225,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         let item = menuBarItem(app)
         Wait.check(item, "label “Transcribe, listening”", timeout: 15) { $0.label == "Transcribe, listening" || $0.title == "Transcribe, listening" }
         item.click()
+        app.menuItems["Always-On"].firstMatch.hover()   // the save items are in its submenu (glass build)
         let save = app.menuItems["Save Last 5 Minutes"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), "No Save Last 5 Minutes in the menu bar item's menu")
         XCTAssertTrue(app.menuItems["Save Last 15 Minutes"].exists)

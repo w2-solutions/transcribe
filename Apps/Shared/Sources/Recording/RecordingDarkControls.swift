@@ -11,10 +11,19 @@ import TranscribeKit
 /// fixed.
 enum RecordingLayout {
     #if os(macOS)
-    static let sideInset: CGFloat = 12
+    /// The window's top row keeps the reading column's inset, so Hide and ⋯ end where the meters and the live text do
+    /// (board M-PopOut).
+    static let sideInset: CGFloat = 20
     static let textInset: CGFloat = 20
     static let topInset: CGFloat = 12
+    /// The pane's top row (board M-Recording): 16 in from the dark surface's sides, 14 down from its top.
+    static let paneSideInset: CGFloat = 16
+    static let paneTopInset: CGFloat = 14
     static let topButton: CGFloat = 30
+    /// The status capsule is as tall as the buttons beside it, so the top row has one height.
+    static let statusHeight: CGFloat = 30
+    /// The column the meter captions' and the hints' symbols are centred in, so their words start on one line.
+    static let hintIcon: CGFloat = 14
     static let topSymbol: CGFloat = 12
     static let sideButton: CGFloat = 38
     static let sideSymbol: CGFloat = 15
@@ -24,11 +33,15 @@ enum RecordingLayout {
     static let noteTop: CGFloat = 10
     static let controlsTop: CGFloat = 12
     static let controlsBottom: CGFloat = 16
+    /// The live text, the meters and the chips keep one readable column in a wide pane (board M-Recording).
+    static let measure: CGFloat = 640
     #else
     static let sideInset: CGFloat = 16
     static let textInset: CGFloat = 24
     static let topInset: CGFloat = 8
     static let topButton: CGFloat = 44
+    static let statusHeight: CGFloat = 36
+    static let hintIcon: CGFloat = 16
     static let topSymbol: CGFloat = 18
     static let sideButton: CGFloat = 52
     static let sideSymbol: CGFloat = 19
@@ -38,6 +51,7 @@ enum RecordingLayout {
     static let noteTop: CGFloat = 18
     static let controlsTop: CGFloat = 18
     static let controlsBottom: CGFloat = 26
+    static let measure: CGFloat = .infinity
     #endif
 }
 
@@ -151,5 +165,47 @@ struct SegmentMeter: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// A worded control on the dark screen's top row (glass build of 2026-12-19, board M-Recording): "Pop Out", "Chat ⌘J",
+/// "Show in Transcribe". A symbol and a title in a capsule on 12 % white; accent-filled while `isOn` (the chat is
+/// open). `keys` draws key caps after the title. Plain fills, not glass: the dark screen is the surface.
+struct DarkPillButton: View {
+    let title: String
+    let systemImage: String
+    var isOn = false
+    var keys: String?
+    var help: String?
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .recordingFont(14, mac: 12, weight: .medium, relativeTo: .subheadline)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .recordingFont(14, mac: 12, weight: .semibold, relativeTo: .subheadline)
+                    .lineLimit(1)
+                if let keys {
+                    KeyCap(keys, onDark: true)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(isOn ? DS.Colour.onAccent : RecordingDarkPalette.text)
+            .padding(.horizontal, 12)
+            .frame(minHeight: RecordingLayout.topButton)
+            .background(Capsule().fill(isOn ? DS.Colour.accent : RecordingDarkPalette.chipFill))
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.4)
+        }
+        .buttonStyle(DarkPressStyle())
+        .fixedSize()
+        .accessibilityLabel(title)
+        #if os(macOS)
+        .help(help ?? title)
+        #endif
     }
 }

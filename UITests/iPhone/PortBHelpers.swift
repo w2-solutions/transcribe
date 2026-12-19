@@ -186,7 +186,9 @@ extension XCUIApplication {
     }
 
     /// On a person's page, expands every sample group (only the first opens by itself), so every sample row exists.
+    /// The groups are inside Advanced since the glass build of 2026-12-19, which this opens first.
     @MainActor func portBExpandAllSampleGroups(limit: Int = 8, file: StaticString = #filePath, line: UInt = #line) {
+        openPersonAdvanced(file: file, line: line)
         for i in 0..<limit {
             let header = element(AX.Person.group(i))
             guard header.waitForExistence(timeout: i == 0 ? 5 : 2) else { return }
