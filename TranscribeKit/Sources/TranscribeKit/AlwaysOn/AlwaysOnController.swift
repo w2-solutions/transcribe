@@ -1667,7 +1667,7 @@ public final class AlwaysOnController: CaptureStandby {
     }
 
     /// The plain value of a save choice. A chosen span reads as All of its minutes (it is never one of the buttons).
-    public static func value(_ choice: SaveChoice) -> SaveChoiceValue {
+    nonisolated public static func value(_ choice: SaveChoice) -> SaveChoiceValue {
         switch choice {
         case .last(let minutes): .last(minutes)
         case .all(let minutes): .all(minutes)

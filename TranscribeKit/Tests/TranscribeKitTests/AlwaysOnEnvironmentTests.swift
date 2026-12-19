@@ -32,9 +32,12 @@ struct AlwaysOnEnvironmentTests {
         defer { h.cleanUp() }
         #expect(h.segments.count == 13)
         #expect(await h.launchAndListen())
-        let names = Set(h.segments.map(\.name))
-        #expect(names.isDisjoint(with: old.map(\.name)), "segments that ended over an hour ago are deleted at launch")
-        #expect(Set(recent.map(\.name)).isSubset(of: names), "the last hour survives a relaunch")
+        // By start, run, seq and frames, not by name: the Mac compresses closed segments at launch, which renames them
+        // (`ao1_….wav` to `ao2_….m4a`).
+        func identity(_ s: BufferSegment) -> String { SegmentName.compressedName(for: s) }
+        let kept = Set(h.segments.map(identity))
+        #expect(kept.isDisjoint(with: old.map(identity)), "segments that ended over an hour ago are deleted at launch")
+        #expect(Set(recent.map(identity)).isSubset(of: kept), "the last hour survives a relaunch")
         #expect(h.alwaysOn.saveChoices == [.last(minutes: 5), .all(minutes: 10)])
     }
 

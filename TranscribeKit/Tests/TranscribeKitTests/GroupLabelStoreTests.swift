@@ -226,7 +226,8 @@ struct GroupLabelStoreTests {
         var placement = h.drawn(tom.profile).placement
         #expect(ref.shownLabelID == l1.id)
         #expect(placement.contenders == [ref.key: [l2.id]])
-        #expect(placement.unplaced == [l3.id, l4.id].sorted { $0.uuidString < $1.uuidString })
+        let unplaced: [UUID] = [l3.id, l4.id].sorted { $0.uuidString < $1.uuidString }
+        #expect(placement.unplaced == unplaced)
         let others = try h.labelBytes().filter { $0.id != l1.id }
 
         // Save updates the shown label only.
