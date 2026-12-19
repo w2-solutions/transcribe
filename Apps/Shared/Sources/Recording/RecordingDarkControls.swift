@@ -24,6 +24,8 @@ enum RecordingLayout {
     static let noteTop: CGFloat = 10
     static let controlsTop: CGFloat = 12
     static let controlsBottom: CGFloat = 16
+    /// The live text, the meters and the chips keep one readable column in a wide pane (board M-Recording).
+    static let measure: CGFloat = 640
     #else
     static let sideInset: CGFloat = 16
     static let textInset: CGFloat = 24
@@ -38,6 +40,7 @@ enum RecordingLayout {
     static let noteTop: CGFloat = 18
     static let controlsTop: CGFloat = 18
     static let controlsBottom: CGFloat = 26
+    static let measure: CGFloat = .infinity
     #endif
 }
 

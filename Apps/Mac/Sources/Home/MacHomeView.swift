@@ -17,10 +17,20 @@ struct MacHomeView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(MacSelection.self) private var selection
     @State private var home = MacHomeState.shared
+    @Query(Self.oneRecording) private var anyRecording: [Recording]
     /// The window's content width (sidebar included).
     @State private var windowWidth: CGFloat = 1280
     /// The inspector's stored state was read into `MacSelection.inspector` (once per window).
     @State private var inspectorLoaded = false
+
+    private static var oneRecording: FetchDescriptor<Recording> {
+        var d = FetchDescriptor<Recording>()
+        d.fetchLimit = 1
+        return d
+    }
+
+    /// No recording here and nobody who shares with this account, as `MacHomeDetail` reads it for the same pane.
+    private var libraryIsEmpty: Bool { anyRecording.isEmpty && env.sharedWithMe?.hasSenders != true }
 
     var body: some View {
         @Bindable var home = home
@@ -44,9 +54,12 @@ struct MacHomeView: View {
                     switch home.pane {
                     case .recordings:
                         HStack(spacing: 0) {
-                            MacTimelineColumn()
-                                .frame(width: MacListDivider.width(env: env, available: shared))
-                            MacListDivider(available: shared)
+                            // Nothing to list yet: the first-launch pane has the whole width (board M-FirstLaunch).
+                            if !libraryIsEmpty {
+                                MacTimelineColumn()
+                                    .frame(width: MacListDivider.width(env: env, available: shared))
+                                MacListDivider(available: shared)
+                            }
                             MacHomeDetail(inspectorFits: fit.showsInspector)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
@@ -61,6 +74,7 @@ struct MacHomeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .modifier(GlassWindowChrome())
         .glassWash()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacHome.screen)

@@ -57,6 +57,19 @@ struct MacPeoplePill: View {
     }
 }
 
+/// A chosen row, as the timeline's (boards Main, M-People): a white card in an accent outline.
+struct MacPeopleSelection: View {
+    let isSelected: Bool
+
+    var body: some View {
+        if isSelected {
+            let shape = RoundedRectangle(cornerRadius: MacPeopleMetrics.rowRadius, style: .continuous)
+            shape.fill(DS.Colour.surface)
+                .overlay { shape.strokeBorder(DS.Colour.accent, lineWidth: 1.5) }
+        }
+    }
+}
+
 /// An unnamed or suggested voice (glass build of 2026-12-19, board M-People; `iphone-glass.md` "Mac People"): a play
 /// button for a clip of the voice, its dashed chip in its colour ("Priya?" or "Speaker 3"), and under them "Today ·
 /// 27 min recording".
@@ -135,16 +148,15 @@ struct MacUnnamedRow: View {
                             .accessibilityIdentifier(AX.People.unnamedRowYes(index))
                     }
                 }
-                MacPeoplePill(title: isSelected ? "More…" : "Name", tone: .accent, action: onName)
-                    .accessibilityLabel("Name \(voice.title)")
-                    .accessibilityIdentifier(AX.People.unnamedRowName(index))
+                if !nameOnSecondLine { namePill }
             }
             HStack(alignment: .center, spacing: 8) {
                 Text(subtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(DS.Colour.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if nameOnSecondLine { namePill }
                 if isHovering || isSelected {
                     MacPeoplePill(title: "Discard", tone: .destructive, action: onDiscard)
                         .accessibilityLabel("Discard this voice")
@@ -157,8 +169,7 @@ struct MacUnnamedRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background {
-            RoundedRectangle(cornerRadius: MacPeopleMetrics.rowRadius, style: .continuous)
-                .fill(isSelected ? DS.Colour.accentFill : Color.clear)
+            MacPeopleSelection(isSelected: isSelected)
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
@@ -175,6 +186,15 @@ struct MacUnnamedRow: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Discard Voice", onDiscard)
         .accessibilityIdentifier(AX.People.unnamedRow(index))
+    }
+
+    /// The chip and the name field, or No and Yes, have the first line to themselves.
+    private var nameOnSecondLine: Bool { isSelected || (suggestedName != nil && onAnswer != nil) }
+
+    private var namePill: some View {
+        MacPeoplePill(title: isSelected ? "More…" : "Name", tone: .accent, action: onName)
+            .accessibilityLabel("Name \(voice.title)")
+            .accessibilityIdentifier(AX.People.unnamedRowName(index))
     }
 
     private var playButton: some View {
@@ -258,8 +278,7 @@ struct MacVoiceRow: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background {
-                RoundedRectangle(cornerRadius: MacPeopleMetrics.rowRadius, style: .continuous)
-                    .fill(isSelected ? DS.Colour.accentFill : Color.clear)
+                MacPeopleSelection(isSelected: isSelected)
             }
             .contentShape(Rectangle())
         }
@@ -312,8 +331,7 @@ struct MacPeopleLinkRow: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background {
-                RoundedRectangle(cornerRadius: MacPeopleMetrics.rowRadius, style: .continuous)
-                    .fill(isSelected ? DS.Colour.accentFill : Color.clear)
+                MacPeopleSelection(isSelected: isSelected)
             }
             .contentShape(Rectangle())
         }

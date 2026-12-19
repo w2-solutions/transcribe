@@ -106,6 +106,7 @@ struct MacFirstLaunchPane: View {
     private var steps: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 12) { stepCards }
+                .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) { stepCards }
         }
     }
@@ -136,7 +137,9 @@ struct MacFirstLaunchPane: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
-        .frame(minWidth: 180, maxWidth: .infinity, alignment: .topLeading)
+        // The ideal width is what `ViewThatFits` measures: without one it took the sentence on one line and never
+        // chose the row of three.
+        .frame(minWidth: 180, idealWidth: 210, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.Colour.neutralFill))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Step \(number): \(title). \(text)")

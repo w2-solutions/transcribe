@@ -38,7 +38,9 @@ struct MacHomeSidebar: View {
                 .accessibilityLabel("Hide Sidebar")
                 .accessibilityIdentifier(AX.MacShell.sidebarToggle)
             }
-            .padding(.bottom, 6)
+            // On the window's three buttons' line (`GlassWindowChrome`): its middle is the top bar's, 26 pt down.
+            .frame(height: 24)
+            .padding(.bottom, 14)
             InspectorSectionHeading(MacSidebarModel.libraryHeading)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
@@ -47,7 +49,8 @@ struct MacHomeSidebar: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.MacHome.sections)
-            Group {
+            // A stack, not a `Group`: with no spaces a group is nothing, and the Now area rose to the rows above.
+            VStack(spacing: 0) {
                 if model.showsSpaces {
                     // Its heading, with Edit and New on the same line, is the kit's `SpaceSidebar`'s.
                     MacSpacesSidebar()
@@ -62,7 +65,7 @@ struct MacHomeSidebar: View {
                 .accessibilityIdentifier(AX.MacHome.settings)
         }
         .padding(.horizontal, 8)
-        .padding(.top, 8)
+        .padding(.top, 6)
         .padding(.bottom, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacShell.sidebar)

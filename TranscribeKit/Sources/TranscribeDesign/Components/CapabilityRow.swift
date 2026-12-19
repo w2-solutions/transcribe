@@ -85,9 +85,11 @@ public struct CapabilityRow<Action: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(width: Self.titleColumn, alignment: .leading)
+            // With a sentence under the title the words take the room; else the states line up in a column.
+            .frame(minWidth: detail == nil ? Self.titleColumn : nil,
+                   maxWidth: detail == nil ? Self.titleColumn : .infinity, alignment: .leading)
             StatusDotLabel(state, tone: tone)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: detail == nil ? .infinity : 170, alignment: detail == nil ? .leading : .trailing)
             if let keyCap {
                 KeyCap(keyCap)
             }

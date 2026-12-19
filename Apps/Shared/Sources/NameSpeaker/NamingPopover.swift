@@ -367,7 +367,8 @@ private struct NamingPopoverForm: View {
     private var footer: some View {
         HStack(spacing: 10) {
             if model.rememberEffective {
-                Label("Remembered for next time", systemImage: "checkmark")
+                Label("Remembered", systemImage: "checkmark")
+                    .help("Transcribe recognises this voice in new recordings")
                     .font(.system(size: 11))
                     .foregroundStyle(DS.Colour.secondary)
                     .lineLimit(1)

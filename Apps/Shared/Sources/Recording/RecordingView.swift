@@ -123,14 +123,17 @@ struct RecordingView: View {
             if showsSource {
                 sourceBlock
                     .padding(.horizontal, RecordingLayout.textInset)
+                    .frame(maxWidth: RecordingLayout.measure)
                     .padding(.top, 12)
             }
             RecordingChipsRow(isStopping: isStopping, alignment: chipsAlignment, showsTags: $showsTags)
                 .padding(.horizontal, showsSource ? RecordingLayout.textInset : RecordingLayout.sideInset)
+                .frame(maxWidth: RecordingLayout.measure)
                 .padding(.top, showsSource ? 8 : 14)
             LiveTextSection()
                 .padding(.horizontal, RecordingLayout.textInset)
                 .padding(.top, RecordingLayout.liveTop)
+                .frame(maxWidth: RecordingLayout.measure)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .layoutPriority(1)
             Text(RecordingScreen.note(env.copy.platform))
@@ -592,6 +595,7 @@ private struct LiveTextArea: View {
 
     @State private var contentHeight: CGFloat = 35
     @State private var viewportHeight: CGFloat = 0
+    @State private var position = ScrollPosition(edge: .bottom)
     /// Words shown so far; nil until the area first appears (text already spoken is then shown at once).
     @State private var revealed: Int?
 
@@ -622,6 +626,9 @@ private struct LiveTextArea: View {
                 .scrollIndicators(.hidden)
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                .scrollPosition($position)
+                // The room for it changed (a chip row, the window): the newest words stay in view.
+                .onChange(of: viewportHeight) { position.scrollTo(edge: .bottom) }
                 .mask { TopFade(height: overflows ? 30 : 0) }
                 .accessibilityHidden(true)
                 .task(id: totalWords) { await reveal(upTo: totalWords) }

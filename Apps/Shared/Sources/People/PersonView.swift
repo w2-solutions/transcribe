@@ -76,7 +76,12 @@ struct PersonView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        #if os(macOS)
+        // The pane's own white surface shows (`MacPeopleView`, `paneSurface`).
+        .scrollContentBackground(.hidden)
+        #else
         .screenBackground()
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Person.screen)
         .inlineNavigationTitle()

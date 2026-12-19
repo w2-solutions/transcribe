@@ -38,8 +38,9 @@ struct MacSearchScopeBar: View {
         let menus = SearchTabModel.macMenus(query: home.query, people: people, tags: tags,
                                             months: SearchMenus.months(recordings, environment: environment),
                                             senders: senders, environment: environment)
-        HStack(spacing: 8) {
-            // Scrolls when long names are chosen in several menus.
+        VStack(alignment: .leading, spacing: 6) {
+            // The four menus have the line to themselves, so each is in view in the list's width; it scrolls only when
+            // long names are chosen in several.
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     personMenu(menus.person, chips: chips)
@@ -50,6 +51,7 @@ struct MacSearchScopeBar: View {
                 .padding(.vertical, 2)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            HStack(spacing: 8) {
             if let count = home.searchResultCount {
                 Text(Self.resultsText(count))
                     .font(.system(size: 12))
@@ -59,6 +61,7 @@ struct MacSearchScopeBar: View {
                     .accessibilityIdentifier(AX.MacShell.scope("count"))
                     .staticTextOnMac()
             }
+            Spacer(minLength: 0)
             if !home.fieldText.isEmpty || home.query.hasFilterChips {
                 Button("Clear") {
                     withAnimation(reduceMotion ? nil : .snappy) { home.clearSearch() }
@@ -68,6 +71,7 @@ struct MacSearchScopeBar: View {
                 .foregroundStyle(DS.Colour.accentText)
                 .help("Clear the search")
                 .accessibilityIdentifier(AX.MacShell.scope("clear"))
+            }
             }
         }
         .padding(.horizontal, 12)
@@ -205,7 +209,7 @@ struct MacSearchScopeBar: View {
         return Menu {
             content()
         } label: {
-            ScopeToken(title, systemImage: Self.symbol(kind), isOn: chosen)
+            ScopeToken(title, isOn: chosen)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -214,15 +218,5 @@ struct MacSearchScopeBar: View {
         .accessibilityLabel(name)
         .accessibilityValue(MacHomeModel.menuValue(kind, chips: chips))
         .accessibilityIdentifier(AX.MacHome.menu(slug))
-    }
-
-    private static func symbol(_ kind: SearchTabFilter.Kind) -> String {
-        switch kind {
-        case .person: "person"
-        case .tag: "tag"
-        case .when: "calendar"
-        case .whose: "tray.and.arrow.down"
-        case .space: "square.stack"
-        }
     }
 }

@@ -25,6 +25,9 @@ struct SummarySection: View {
     let recording: Recording
     /// Opens the chat (iPhone only, and only while chat is available). Nil: no button.
     var onChat: (() -> Void)? = nil
+    /// The Mac inspector's Summary tab (board Main): it has the tab to itself, so it opens whole, and its heading says
+    /// what made it instead of "Summary" again.
+    var fillsTab = false
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Not remembered: the transcript view is made again for every recording (and every opening).
@@ -57,7 +60,7 @@ struct SummarySection: View {
                 // Read by the iPhone UI tests; on the Mac a group publishes no value, so they read `Summary.state`.
                 .accessibilityValue(model.slug)
                 .accessibilityIdentifier(AX.Transcript.Summary.section)
-                .padding(.top, 10)
+                .padding(.top, fillsTab ? 0 : 10)
                 .padding(.bottom, 6)
                 .transition(.opacity)
         }
@@ -97,7 +100,7 @@ struct SummarySection: View {
     @ViewBuilder
     private func header(_ model: SummarySectionModel, menu: SummaryModelMenu, layout: BodyLayout?) -> some View {
         let canToggle = layout?.expandable ?? false
-        let row = SummaryCardHeader(title: SummaryCopy.sectionTitle) {
+        let row = SummaryCardHeader(title: fillsTab ? "" : SummaryCopy.sectionTitle) {
             HStack(spacing: 6) {
                 if let status = model.status, status.inHeader {
                     headerStatus(status)
@@ -106,6 +109,7 @@ struct SummarySection: View {
                 // What made it, and "Summarise again with", at the top rather than in a footer.
                 if model.summary != nil { provenance(model, menu: menu) }
                 #endif
+                if fillsTab { Spacer(minLength: 0) }
                 if let summary = model.summary, let layout, layout.isExpanded, SummaryLists.hasLists(summary) {
                     SummaryCollapseAll(keys: SummaryLists.allKeys(summary), closed: $closed)
                         .accessibilityIdentifier(AX.Transcript.Summary.collapseAll)
@@ -150,7 +154,7 @@ struct SummarySection: View {
         #else
         let isMac = false
         #endif
-        if SummaryCardLayout.startsExpanded(isMac: isMac, newHome: true, cardWidth: Double(cardWidth)) {
+        if fillsTab || SummaryCardLayout.startsExpanded(isMac: isMac, newHome: true, cardWidth: Double(cardWidth)) {
             startDecided = true
             expanded = true
         }
@@ -433,18 +437,20 @@ struct SummaryCardHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(SummaryStyle.heading)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(SummaryStyle.heading)
-                    .foregroundStyle(SummaryStyle.headingColour)
-                    .accessibilityAddTraits(.isHeader)
-                    .staticTextOnMac()
+            if !title.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: systemImage)
+                        .font(SummaryStyle.heading)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(SummaryStyle.heading)
+                        .foregroundStyle(SummaryStyle.headingColour)
+                        .accessibilityAddTraits(.isHeader)
+                        .staticTextOnMac()
+                }
+                Spacer(minLength: 8)
             }
-            Spacer(minLength: 8)
             trailing
         }
         .frame(minHeight: 22)

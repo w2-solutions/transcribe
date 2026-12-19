@@ -100,7 +100,7 @@ public final class AppSettings {
     public var appearance: AppearanceSetting { didSet { defaults.set(appearance.rawValue, forKey: Key.appearance) } }  // default .system
     /// The width of the Mac home's list, set by dragging its divider (`MacListDivider`). Per Mac, never synced.
     public var macListWidth: CGFloat { didSet { defaults.set(Double(macListWidth), forKey: Key.macListWidth) } }
-    public static let macListWidthDefault: CGFloat = 352
+    public static let macListWidthDefault: CGFloat = 320
     /// "Tag icons" (Settings → General): tags drawn with their emoji, or with SF Symbols (`TagSymbol`). Per device,
     /// never synced; drawing only, so the emoji stays in the tag's name. Default `.emoji`.
     public var tagIconStyle: TagIconStyle { didSet { defaults.set(tagIconStyle.rawValue, forKey: Key.tagIcons) } }

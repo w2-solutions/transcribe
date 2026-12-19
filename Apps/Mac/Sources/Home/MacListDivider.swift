@@ -5,8 +5,8 @@ import TranscribeKit
 
 /// The divider between the list (recordings or people) and the pane on its right (2026-12-18, Liam: "adjustable by a
 /// human clicking and dragging the divider"). A drag sets the list's width, kept per Mac when it ends
-/// (`AppSettings.macListWidth`); a double-click puts it back. Recordings and People share one width. The grip always
-/// shows faintly, and darkens under the pointer.
+/// (`AppSettings.macListWidth`); a double-click puts it back. Recordings and People share one width. The grip shows
+/// under the pointer; at rest the panes' own edges are the line (glass build).
 struct MacListDivider: View {
     /// The room the list and the pane share.
     let available: CGFloat
@@ -33,7 +33,7 @@ struct MacListDivider: View {
     var body: some View {
         let width = Self.width(env: env, available: available)
         Capsule()
-            .fill(DS.Colour.ink.opacity(hovered || start != nil ? 0.45 : 0.15))
+            .fill(DS.Colour.ink.opacity(hovered || start != nil ? 0.45 : 0))
             .frame(width: 4, height: 40)
             .frame(width: Self.thickness)
             .frame(maxHeight: .infinity)

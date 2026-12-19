@@ -191,7 +191,7 @@ import TranscribeMCPHost
                 }
                 #endif
         }
-        .defaultSize(width: 420, height: 540)
+        .defaultSize(width: 420, height: 600)
         .windowResizability(.contentMinSize)
         .windowStyle(.hiddenTitleBar)
         // Never reopened at launch: the window only makes sense while a recording runs.

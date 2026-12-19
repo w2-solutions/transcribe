@@ -70,6 +70,11 @@ struct NowCardContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassPanel(radius: DS.Radius.nowCard)
                 .contentShape(RoundedRectangle(cornerRadius: DS.Radius.nowCard, style: .continuous))
+        } else if isFlat {
+            // The sidebar's Now area is the surface already (boards Main, M-AlwaysOn): no card inside it.
+            inner()
+                .foregroundStyle(DS.Colour.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             NowCardShell(tone: stateTone) { inner() }
         }
@@ -95,15 +100,18 @@ struct NowCardContent: View {
     }
 
     /// The tone the card's own text reads: the light one on glass.
-    private var tone: NowCardTone { usesGlass ? .white : stateTone }
+    private var tone: NowCardTone { usesGlass || isFlat ? .white : stateTone }
+
+    /// The Mac's sidebar, for every state but a recording (its red card stays).
+    private var isFlat: Bool { isNarrow && stateTone != .recording }
 
     /// The listening and Keep going mark: a ring on glass (board P-Home), the prism bars on the ink card.
-    private var liveMark: NowCardMark.Style { usesGlass ? .ring : .prism }
+    private var liveMark: NowCardMark.Style { usesGlass || isFlat ? .ring : .prism }
 
     /// The Mac's card in the sidebar (never on the iPhone, whose card is the screen's width).
     private var isNarrow: Bool {
         #if os(macOS)
-        cardWidth > 0 && cardWidth < Self.narrowWidth
+        cardWidth < Self.narrowWidth   // 0 until measured: the sidebar is the Mac's only place for it
         #else
         false
         #endif
@@ -242,13 +250,38 @@ struct NowCardContent: View {
     /// Listening: the mark, its two lines and the options button; under them "Save the last" and the pills.
     private func listeningRows(_ main: NowCardState) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: isNarrow ? 8 : 12) {
+            if isNarrow {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        NowCardMark(style: liveMark)
+                        Text(card.title ?? "")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DS.Colour.ink)
+                            .accessibilityLabel(label)
+                            .accessibilityIdentifier(AX.NowCard.heading)
+                        Spacer(minLength: 0)
+                        NowCardRoundButton(accessibilityLabel: NowCardCopy.options, id: AX.NowCard.options) {
+                            actions.perform(.options)
+                        }
+                        .accessibilityHint("Shows always-on listening")
+                    }
+                    if let detail = card.detail {
+                        Text(detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.Colour.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                    }
+                }
+            } else {
+            HStack(spacing: 12) {
                 NowCardMark(style: liveMark)
                 heading
                 NowCardRoundButton(accessibilityLabel: NowCardCopy.options, id: AX.NowCard.options) {
                     actions.perform(.options)
                 }
                 .accessibilityHint("Shows always-on listening")
+            }
             }
             let saves = main.saves
             if !saves.isEmpty {

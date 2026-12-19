@@ -313,7 +313,7 @@ private struct NameSpeakerForm: View {
                 #endif
             }
             .padding(.horizontal, 16)
-            .padding(.top, 10)
+            .padding(.top, 20)
             .padding(.bottom, 12)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -399,7 +399,7 @@ private struct NameSpeakerForm: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionLabel("Listen")
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, clip in
+                ForEach(Array(shownClips.enumerated()), id: \.element.id) { i, clip in
                     NameClipRow(quote: clip.quote, duration: clip.range.duration,
                                 isPlaying: env.player.playingClipID == clip.id, canPlay: audioURL != nil) {
                         toggleClip(clip)
@@ -419,6 +419,15 @@ private struct NameSpeakerForm: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .surfaceCard(radius: DS.Radius.list)
         }
+    }
+
+    /// Every clip; on the iPhone only the first while the keyboard is up, so "Not now" and "More options" stay above it
+    /// (the sheet is at its tallest then, and a taller detent does not help).
+    private var shownClips: [NameSpeakerModel.Clip] {
+        #if os(iOS)
+        if nameFocused, !moreOpen { return Array(model.clips.prefix(1)) }
+        #endif
+        return model.clips
     }
 
     private func toggleClip(_ clip: NameSpeakerModel.Clip) {
@@ -744,6 +753,7 @@ private struct NameSpeakerForm: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
+        .padding(.bottom, 16)
     }
 
     private func discardErrorText(_ message: String) -> some View {

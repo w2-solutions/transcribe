@@ -49,7 +49,8 @@ struct MacTopBar: View {
                 Spacer(minLength: MacHomeMetrics.toolbarReserve)
             }
         }
-        .padding(.leading, sidebarHidden ? 12 : 4)
+        // With no sidebar the window's own buttons sit at the bar's start.
+        .padding(.leading, sidebarHidden ? GlassWindowChrome.buttonsWidth : 4)
         .padding(.trailing, 12)
         // People: over the list only, so nothing floats on the person's pane beside it.
         .frame(width: onPeople ? max(MacHomeMetrics.listMinWidth, MacListDivider.width(env: env, available: width)) : nil,

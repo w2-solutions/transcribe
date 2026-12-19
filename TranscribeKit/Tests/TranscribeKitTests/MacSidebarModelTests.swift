@@ -102,7 +102,7 @@ struct MacSidebarModelTests {
         #expect(fit(872) == Fit(showsSidebar: true, showsInspector: false))
         #expect(fit(871) == Fit(showsSidebar: false, showsInspector: false))
         #expect(fit(700) == Fit(showsSidebar: false, showsInspector: false), "the smallest window")
-        // The default window with the default list width (352): everything shows.
+        // The default window with the default list width (320): everything shows.
         #expect(fit(1_280, list: AppSettings.macListWidthDefault) == Fit(showsSidebar: true, showsInspector: true))
         // Nothing shows that is not wanted.
         #expect(fit(2_000, sidebar: false, inspector: false) == Fit(showsSidebar: false, showsInspector: false))

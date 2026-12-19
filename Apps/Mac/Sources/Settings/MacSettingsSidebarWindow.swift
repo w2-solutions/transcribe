@@ -57,12 +57,14 @@ struct MacSettingsSidebarWindow: View {
         let rows = SettingsOverview.rows(input)
         HStack(spacing: 0) {
             sidebar(rows, input: input)
+                .zIndex(1)   // its shadow falls on the pane beside it, Sharing's own ground included
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: Self.minimumSize.width, idealWidth: Self.idealSize.width, maxWidth: .infinity,
                minHeight: Self.minimumSize.height, idealHeight: Self.idealSize.height, maxHeight: .infinity)
         .background { paneKeys }
+        .modifier(GlassWindowChrome())
         .glassWash()
         .environment(router)
         .sheet(isPresented: $addingServer) { AddServerSheet { addingServer = false } }
@@ -82,6 +84,8 @@ struct MacSettingsSidebarWindow: View {
             opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings)
         }
         .navigationTitle(navigator.pane.title)
+        // Kept for the Window menu and VoiceOver, never drawn: the pane has its own heading.
+        .toolbar(removing: .title)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Settings.sidebarWindow)
     }
@@ -95,7 +99,7 @@ struct MacSettingsSidebarWindow: View {
             VStack(alignment: .leading, spacing: 0) {
                 searchField
                     .padding(.horizontal, 10)
-                    .padding(.top, 12)
+                    .padding(.top, 40)   // under the window's three buttons
                     .padding(.bottom, 4)
                 paneList(rows, input: input)
             }
@@ -260,7 +264,7 @@ struct MacSettingsSidebarWindow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
-            .padding(.top, 16)
+            .padding(.top, 22)
             .padding(.bottom, 20)
         }
         .id(pane)
@@ -310,10 +314,12 @@ struct MacSettingsSidebarWindow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 24)
-                .padding(.top, 16)
+                .padding(.top, 22)
                 .padding(.bottom, 20)
             }
-            .glassWash()
+            .scrollContentBackground(.hidden)
+            // The stack draws an opaque ground: the window's wash, lined up, over it.
+            .glassWashSlice()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.Settings.screen)
             .navigationDestination(item: $navigator.sharePerson) { id in

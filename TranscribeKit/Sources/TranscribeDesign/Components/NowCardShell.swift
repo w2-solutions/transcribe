@@ -188,7 +188,7 @@ public struct NowCardPillButton: View {
                 .foregroundStyle(text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, fillsWidth ? 8 : 16)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)
                 .frame(minHeight: Self.height)
                 .background { Capsule(style: .continuous).fill(fill) }

@@ -300,9 +300,9 @@ struct MacTimelineColumn: View {
 
     /// "Today" · "1", "Yesterday" · "3": every heading with its count. Sticky, on the window's wash.
     private func heading(_ section: TimelineSection, index i: Int) -> some View {
-        SectionHeading(section.heading, trailing: "\(section.count)", id: AX.Home.section(i))
-            .padding(.trailing, 8)   // no leading inset: the heading starts where the rows' times do
-            .padding(.top, i == 0 ? 4 : 14)
+        SectionHeading(section.heading, trailing: "\(section.count)", style: .caps, id: AX.Home.section(i))
+            .padding(.horizontal, 12)   // where the rows' words start and end
+            .padding(.top, i == 0 ? 4 : 12)
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             // The headings stick over the rows: the window's own wash, lined up with it, keeps the rows from showing

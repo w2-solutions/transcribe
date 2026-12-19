@@ -101,6 +101,9 @@ struct TranscriptView: View {
     /// Mac: the voice being named in W6's popover on the people chips (a chip's or a turn name's Name action).
     /// Change Speaker… and the ask row's No keep the sheet.
     @State private var namingPopover: NameSpeakerContext?
+    /// The same popover opened from a turn's name: it hangs on that turn (`namingTurn`), where the pointer is.
+    @State private var turnNamingPopover: NameSpeakerContext?
+    @State private var namingTurn: UUID?
     /// Mac: counts the times the Chat tab was opened while this transcript showed; its field takes the focus on each.
     @State private var chatFocusRequest = 0
 
@@ -479,6 +482,7 @@ struct TranscriptView: View {
                                        flashTurn: flashTurn, actions: turnActions(recording, state, audio: audio),
                                        sections: sections, sectionActions: sectionActions(state),
                                        sectionTags: sectionTagOptions,
+                                       naming: $turnNamingPopover, namingTurn: namingTurn,
                                        onPlayingTurnHeight: { scroll.playingTurnHeight = $0 })
                         .padding(.top, 18)
                 }
@@ -489,7 +493,12 @@ struct TranscriptView: View {
         }
         .scrollPosition($position)
         // Paper under glass: text that scrolls under the floating player is obscured, not read through it.
+        #if os(macOS)
+        // Board Main: the capsule floats on the pane with no band or line across it; the words fade out under it.
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+        #else
         .scrollEdgeEffectStyle(.hard, for: .bottom)
+        #endif
         .onScrollPhaseChange { _, phase in
             // Programmatic scrolls report `.animating` and never turn following off.
             if phase == .tracking || phase == .interacting { apply(.userScrolled, state) }
@@ -589,7 +598,16 @@ struct TranscriptView: View {
                     }
                 }
                 #else
+                // The words fade into the pane under the floating capsule, so none shows through or below it.
                 playerBar
+                    .background {
+                        LinearGradient(stops: [.init(color: DS.Colour.surface.opacity(0), location: 0),
+                                               .init(color: DS.Colour.surface, location: 0.45)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .padding(.top, -14)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 #endif
             }
         }
@@ -749,7 +767,7 @@ struct TranscriptView: View {
         return TranscriptInspectorView(
             tab: Binding(get: { inspector.wrappedValue.tab }, set: { inspector.wrappedValue.tab = $0 }),
             tabs: tabs,
-            summary: { SummarySection(recording: recording, onChat: nil) },
+            summary: { SummarySection(recording: recording, onChat: nil, fillsTab: true) },
             info: { inspectorInfo(recording, state, audio: audio) },
             chat: {
                 // Made when the tab first shows (`ChatPresentation`): at once when the person opens it, after the
@@ -841,19 +859,8 @@ struct TranscriptView: View {
         return TranscriptInfo.sourceLine(source: sources, platform: platform, onThisDevice: false)
     }
 
-    /// Naming from a turn's name: W6's popover hangs on the person's chip, which is on the inspector's Info tab while
-    /// the inspector shows, so that tab comes forward first.
-    private func nameInPopover(_ context: NameSpeakerContext) {
-        if inspectorShown(processing: false), inspector.wrappedValue.tab != .info {
-            inspector.wrappedValue.tab = .info
-            Task { @MainActor in
-                await Task.yield()
-                namingPopover = context
-            }
-        } else {
-            namingPopover = context
-        }
-    }
+    /// Naming from a turn's name: the popover opens at that name.
+    private func nameInPopover(_ context: NameSpeakerContext) { turnNamingPopover = context }
     #endif
 
     /// The share file of this transcript (nil while processing).
@@ -1303,6 +1310,7 @@ struct TranscriptView: View {
         TurnActions(
             chip: { i in
                 guard let speaker = state.speaker(forTurn: i) else { return }
+                namingTurn = state.turns.indices.contains(i) ? state.turns[i].id : nil
                 speakerTapped(speaker, state: state)
             },
             play: { i in playFrom(i, recording: recording, state: state, audio: audio) },
@@ -1764,8 +1772,8 @@ extension View {
         macTopRow {
             VStack(alignment: .leading, spacing: 12) { lines() }
                 .readingColumn()
-                .padding(.top, 4)
-                .padding(.bottom, 12)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
                 .overlay(alignment: .bottom) { Rectangle().fill(DS.Colour.divider).frame(height: 1) }
         }
     }
@@ -1949,6 +1957,27 @@ final class TurnActionsBox {
 /// `nowPlaying` when the highlighted phrase changes (about once per phrase, not 20 times a second);
 /// `PlayingTurnProbe` (in the screen) writes `playingTurn` once per turn. The shared transcript uses it too, with
 /// `speakerActions` false (`sharing-ui.md` "Read-only turns").
+/// The naming popover on the turn whose name was clicked, its arrow at the name (Mac; nothing on the iPhone).
+private struct TurnNamingPopover: ViewModifier {
+    @Binding var context: NameSpeakerContext?
+    let isHere: Bool
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.background(alignment: .topLeading) {
+            if isHere {
+                Color.clear
+                    .frame(width: 76, height: 18)
+                    .padding(.leading, TurnRow.timeColumn + TurnRow.timeGap + TurnRow.textInset)
+                    .namingPopover($context)
+            }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 struct TranscriptTurnList: View {
     let state: TranscriptViewState
     let removeFillers: Bool
@@ -1966,6 +1995,9 @@ struct TranscriptTurnList: View {
     var sections = RecordingSections()
     var sectionActions: SectionActions?
     var sectionTags: [TagOption] = []
+    /// Mac: the naming popover on the turn `namingTurn`, under its name.
+    var naming: Binding<NameSpeakerContext?> = .constant(nil)
+    var namingTurn: UUID?
     let onPlayingTurnHeight: (CGFloat) -> Void
     @State private var nowPlaying: TranscriptViewState.TextSpan?
     @State private var box = TurnActionsBox()
@@ -2014,6 +2046,7 @@ struct TranscriptTurnList: View {
                             }
                         }
                     }
+                    .modifier(TurnNamingPopover(context: naming, isHere: namingTurn == turn.id))
                     .id(turn.id)
             }
         }

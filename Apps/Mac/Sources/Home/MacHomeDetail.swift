@@ -97,9 +97,10 @@ struct MacHomeDetail: View {
                 Text("Select a recording")
                     .font(DS.Typo.listTitle)
                     .foregroundStyle(DS.Colour.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier(AX.MacHome.detailEmpty)
                     .staticTextOnMac()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .paneSurface(radius: MacHomeMetrics.paneRadius)
             }
         }
     }
