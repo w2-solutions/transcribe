@@ -60,6 +60,10 @@ struct AlwaysOnSaver {
     let settings: AppSettings
     let conditions: any AlwaysOnConditions
     let pins: AlwaysOnPins
+    /// Reads compressed segments (`ao2_…m4a`; the Mac's `ALACSegmentCodec`). Nil where the buffer is WAV only (the
+    /// iPhone): a plan with a compressed piece then fails with `SegmentCodecError.noCodec`. Declared before
+    /// `checkpoint`, so the memberwise init takes `codec:` before `checkpoint:`.
+    var codec: (any SegmentCodec)? = nil
     /// Tests: awaited at each step; a throw there fails the save as a real failure at that point would.
     var checkpoint: (@MainActor (Step) async throws -> Void)?
 
@@ -90,7 +94,7 @@ struct AlwaysOnSaver {
         let url = paths.audioURL(fileName: fileName)
         var created = false
         do {
-            let written = try await Self.writeOffMain(plan, from: dir, to: url)
+            let written = try await Self.writeOffMain(plan, from: dir, to: url, codec: codec)
             try await checkpoint?(.written)
             try store.createRecording(id: id, createdAt: plan.wallStart, audioFileName: fileName, source: .alwaysOn,
                                       captureSources: .microphone)
@@ -113,16 +117,55 @@ struct AlwaysOnSaver {
         return Saved(id: id, plan: plan)
     }
 
+    /// Saves `[from, to]` (a chosen span, or everything kept) as one recording per part of at most 3 h of audio
+    /// (`SpanPlanner.parts`, as Keep going cuts its parts), oldest first. Space for every part is checked before the
+    /// first is written, so a span that cannot fit writes nothing, and every part's segments stay pinned until the last
+    /// is saved. A part with under 3 s of audio is skipped. Throws when nothing was saved: `nothingToSave`,
+    /// `notEnoughSpace`, or the first part's write or store error. Once a part is saved, a later failure stops there
+    /// (logged) and the parts saved so far are returned: they stay, and are what the toast reports.
+    func saveParts(from: Date, to: Date, detail: CaptureDetail?) async throws -> [Saved] {
+        let segments = BufferIndex.scan(paths.alwaysOnDirectory).segments
+        let parts = SpanPlanner.parts(segments, from: from, to: to)
+        let plans = parts.compactMap { SpanPlanner.plan(segments, from: $0.start, to: $0.end) }
+        guard !plans.isEmpty else { throw AlwaysOnSaveError.nothingToSave }
+        // Every part's segments pinned before any await, so a prune cannot take a later part while an earlier one saves.
+        let names = Set(plans.flatMap { $0.pieces.map(\.name) })
+        pins.pin(names)
+        defer { pins.unpin(names) }
+        if plans.count > 1 {
+            try paths.prepare()
+            let bytes = plans.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
+            if let free = conditions.freeBytes(at: paths.audioDirectory), free < bytes + Self.spaceMargin {
+                Self.log.notice("span save refused: \(Self.gigabytes(free), privacy: .public) GB free for \(plans.count, privacy: .public) parts")
+                throw AlwaysOnSaveError.notEnoughSpace
+            }
+        }
+        var saved: [Saved] = []
+        for part in parts {
+            do {
+                saved.append(try await save(from: part.start, to: part.end, detail: detail))
+            } catch AlwaysOnSaveError.nothingToSave {
+                continue
+            } catch {
+                guard !saved.isEmpty else { throw error }
+                Self.log.error("span save stopped after \(saved.count, privacy: .public) of \(parts.count, privacy: .public) parts")
+                return saved
+            }
+        }
+        guard !saved.isEmpty else { throw AlwaysOnSaveError.nothingToSave }
+        return saved
+    }
+
     /// The detail of a save whose capture reported none.
     static var defaultDetail: CaptureDetail {
         CaptureDetail(hardwareModel: CaptureChannel.hardwareModel, input: CaptureDetail.Input.builtInMic)
     }
 
-    /// `SpanWriter.write` off the main actor (it copies up to 3 h of PCM).
+    /// `SpanWriter.write` off the main actor (it copies, and for compressed segments decodes, up to 3 h of PCM).
     @concurrent
-    static func writeOffMain(_ plan: SpanPlan, from dir: URL, to url: URL) async throws
-        -> (duration: TimeInterval, peaks: [Float]) {
-        try SpanWriter.write(plan, from: dir, to: url)
+    static func writeOffMain(_ plan: SpanPlan, from dir: URL, to url: URL,
+                             codec: (any SegmentCodec)? = nil) async throws -> (duration: TimeInterval, peaks: [Float]) {
+        try SpanWriter.write(plan, from: dir, to: url, codec: codec)
     }
 
     static func megabytes(_ bytes: Int) -> String { String(format: "%.1f", Double(bytes) / 1_000_000) }

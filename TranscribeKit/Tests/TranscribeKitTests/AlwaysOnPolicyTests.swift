@@ -432,7 +432,9 @@ import TranscribeCore
         #expect(CustomSave.isOffered([.all(2)]))
         #expect(CustomSave.isOffered([.last(5), .last(15), .last(60)]))
         #expect(CustomSave.sanitised("1a2 b3") == "123")
-        #expect(CustomSave.sanitised("12345") == "123")
+        // Five digits since issue #109: a week holds 10,080 minutes.
+        #expect(CustomSave.sanitised("12345") == "12345")
+        #expect(CustomSave.sanitised("1234567") == "12345")
         #expect(CustomSave.sanitised("-4.5") == "45")
         #expect(CustomSave.sanitised("") == "")
     }

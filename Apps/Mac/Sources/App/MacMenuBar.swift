@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TranscribeCore
 import TranscribeKit
 
 /// The menu bar item's icon: the app icon's six bars as a template image (`MenuBarIcon`), with a record dot beside
@@ -114,12 +115,40 @@ struct MacMenuBarMenu: View {
         }
     }
 
-    /// Off at once (Keep going's audio saved first; if that save fails, always-on still turns off, keeps that audio for
-    /// another try and says so).
+    /// While the buffer holds sound that isn't saved and Keep going is off, asks first in an alert (issue #109: Keep
+    /// Until It Expires, the default, Delete Now, Cancel), with Transcribe brought forward so the alert can be answered;
+    /// otherwise off at once (Keep going's audio saved first; if that save fails, always-on still turns off, keeps that
+    /// audio for another try and says so).
     private func turnOffAlwaysOn() {
+        var keepBuffer = false
+        if let held = env.alwaysOn.turnOffQuestionSeconds() {
+            guard let choice = Self.askTurnOff(held: held, window: env.alwaysOn.window) else { return }
+            keepBuffer = choice.keepsBuffer
+        }
         Task {
-            let toast = await env.alwaysOn.disable()
+            let toast = await env.alwaysOn.disable(keepBuffer: keepBuffer)
             if let toast { announce(toast) }
+        }
+    }
+
+    /// The turn-off question as an `NSAlert` (the menu bar item has no window to hang a dialog on); nil for Cancel.
+    private static func askTurnOff(held: TimeInterval, window: AlwaysOnWindow) -> AlwaysOnOffChoice? {
+        NSApplication.shared.activate()
+        let alert = NSAlert()
+        alert.messageText = AlwaysOnCopy.offQuestionTitle(heldSeconds: held)
+        alert.informativeText = AlwaysOnCopy.offQuestionMessage(window: window)
+        let keep = alert.addButton(withTitle: AlwaysOnCopy.offKeep)
+        keep.setAccessibilityIdentifier(AX.AlwaysOn.offKeep)
+        let delete = alert.addButton(withTitle: AlwaysOnCopy.offDelete)
+        delete.hasDestructiveAction = true
+        delete.setAccessibilityIdentifier(AX.AlwaysOn.offDelete)
+        let cancel = alert.addButton(withTitle: AlwaysOnCopy.offCancel)
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.setAccessibilityIdentifier(AX.AlwaysOn.offCancel)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .keep
+        case .alertSecondButtonReturn: return .delete
+        default: return nil
         }
     }
 

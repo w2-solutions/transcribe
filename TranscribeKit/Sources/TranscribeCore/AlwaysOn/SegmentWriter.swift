@@ -68,6 +68,7 @@ public final class SegmentWriter {
             let n = Swift.min(samples.count - offset, AlwaysOnBuffer.segmentFrames - o.segment.frames)
             try o.writer.append(Array(samples[offset ..< offset + n]))
             o.segment.frames += n
+            o.segment.bytes = AlwaysOnBuffer.headerBytes + 2 * o.segment.frames
             open = o
             offset += n
             framesSinceFlush += n
@@ -104,7 +105,8 @@ public final class SegmentWriter {
         let name = SegmentName.make(start: start, run: current.id, seq: current.nextSeq)
         let writer = try WAVFileWriter(url: directory.appendingPathComponent(name), sampleRate: AlwaysOnBuffer.sampleRate)
         open = Open(segment: BufferSegment(name: name, start: start, run: current.id,
-                                           seq: current.nextSeq, frames: 0), writer: writer)
+                                           seq: current.nextSeq, frames: 0, bytes: AlwaysOnBuffer.headerBytes),
+                    writer: writer)
         current.nextSeq += 1
         run = current
         framesSinceFlush = 0

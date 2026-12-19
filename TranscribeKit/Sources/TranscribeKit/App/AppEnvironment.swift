@@ -204,7 +204,8 @@ public final class AppEnvironment {
                 guard let player, player.isPlaying else { return }
                 player.pause()
             },
-            isPlaying: { [weak player] in player?.isPlaying ?? false })
+            isPlaying: { [weak player] in player?.isPlaying ?? false },
+            codec: Self.alwaysOnCodec)
         self.alwaysOn = alwaysOn
         captureGate.standby = alwaysOn
         // The player never deactivates the audio session while a recording or always-on holds it (iPhone).
@@ -367,6 +368,16 @@ public final class AppEnvironment {
     /// tests.
     static func syncPollsWhileRunning(platform: DevicePlatform, config: LaunchConfig) -> Bool {
         platform == .mac && !config.uiTesting
+    }
+
+    /// The Mac compresses always-on's closed segments to Apple Lossless (issue #109: about 36 MB an hour against 115 MB
+    /// as WAV, bit-identical once decoded), so a day or 7 days fit. The iPhone keeps an hour of WAV.
+    static var alwaysOnCodec: (any SegmentCodec)? {
+        #if os(macOS)
+        return ALACSegmentCodec()
+        #else
+        return nil
+        #endif
     }
 
     /// The conditions always-on reads: nominal ones playing the run's fact in a DEBUG fake-engine or UI-test run, the

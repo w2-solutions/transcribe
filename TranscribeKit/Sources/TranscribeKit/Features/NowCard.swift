@@ -137,7 +137,8 @@ public struct NowCardSave: Equatable, Sendable, Hashable, Identifiable {
     public var title: String {
         switch slot {
         case .five, .fifteen: "\(choice.minutes) min"
-        case .all: "All \(choice.minutes)"
+        // The Mac's longer window can keep more than an hour: "All 14 h".
+        case .all: choice.minutes > 60 ? "All \(AlwaysOnCopy.longSpan(Double(choice.minutes) * 60))" : "All \(choice.minutes)"
         }
     }
 
@@ -212,7 +213,7 @@ public struct NowCard: Equatable, Sendable {
         public var alwaysOnStatus: AlwaysOnStatus
         /// Keep going's kept seconds; nil while Keep going is off.
         public var keepGoingSeconds: TimeInterval?
-        /// How far back the rolling buffer reaches (`AlwaysOnController.bufferedSeconds`, at most an hour).
+        /// How far back the rolling buffer reaches (`AlwaysOnController.bufferedSeconds`, at most the window: an hour, or the Mac's "Keep sound for").
         public var bufferedSeconds: TimeInterval
         /// The save buttons for the buffer as it is now (`AlwaysOnController.saveChoiceValues`; none: nothing to save
         /// yet).

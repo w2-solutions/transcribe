@@ -131,7 +131,7 @@ final class AlwaysOnFlowTests: FlowTestCase {
         XCTAssertFalse(keepGoing.isOn)
         keepGoing.flipSwitch()
         Wait.switchState(app.element(AX.AlwaysOn.keepGoing), on: true)
-        Wait.label(app.element(AX.AlwaysOn.keepGoingFootnote), contains: "Turning it off saves everything since")
+        Wait.label(app.element(AX.AlwaysOn.keepGoingFootnote), contains: "Turning Keep going off saves what it has kept")
         closePanel(app)
 
         Wait.value(app.waitFor(AX.NowCard.card), equals: "keepGoing", timeout: 15)
@@ -263,9 +263,11 @@ final class AlwaysOnFlowTests: FlowTestCase {
         let app = launch(alwaysOn: "on,buffer:5")
         openPanel(app)
         app.scrollTo(AX.AlwaysOn.turnOff).press()
+        // The buffer holds unsaved sound, so it asks first (issue #109); Delete Now deletes it.
+        app.waitFor(AX.AlwaysOn.offDelete).press()
         app.waitForGone(AX.AlwaysOn.panel)
         app.waitForGone(AX.NowCard.card)
-        // Nothing was saved: turning it off deletes what wasn’t saved.
+        // Nothing was saved, and Delete Now deleted what wasn’t saved.
         app.waitFor(AX.Home.empty)
 
         app.portAOpenSettingsPage("alwaysOn")

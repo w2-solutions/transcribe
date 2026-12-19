@@ -412,12 +412,7 @@ struct NowCardTests {
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let segment = BufferSegment(name: "segment", start: now.addingTimeInterval(-seconds), run: "0000000a", seq: 0,
                                     frames: Int((seconds * Double(AlwaysOnBuffer.sampleRate)).rounded()))
-        let choices = SaveChoices.resolve([segment], now: now).map { (choice: SaveChoice) -> SaveChoiceValue in
-            switch choice {
-            case .last(let minutes): return .last(minutes)
-            case .all(let minutes): return .all(minutes)
-            }
-        }
+        let choices = SaveChoices.resolve([segment], now: now).map(AlwaysOnController.value)
         return NowCard.saves(choices).map(\.title)
     }
 

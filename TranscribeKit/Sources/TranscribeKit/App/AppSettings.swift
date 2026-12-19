@@ -43,6 +43,8 @@ public final class AppSettings {
         static let alwaysOnConsentShown = "alwaysOn.consentShown"
         static let alwaysOnKeepFrom = "alwaysOn.keepFrom"
         static let alwaysOnOffNoticeSent = "alwaysOn.offNoticeSent"
+        static let alwaysOnWindow = "alwaysOn.window"
+        static let alwaysOnKeptWhileOff = "alwaysOn.keptWhileOff"
         static let autoSummaries = "settings.autoSummaries"
         static let suggestTags = "settings.suggestTags"
         static let suggestSpace = "settings.suggestSpace"
@@ -70,7 +72,7 @@ public final class AppSettings {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    /// Put before the four always-on keys, the summary switches, the call prompt's switch and the model list's six keys:
+    /// Put before the six always-on keys, the summary switches, the call prompt's switch and the model list's six keys:
     /// "fake." (`fakeKeyPrefix`)
     /// in plain fake-engine runs (not UI tests, which have a suite of their own), so a fake run's switches, choices,
     /// consent and Keep going never change the installed app's (a Debug Mac build shares this Mac's defaults with
@@ -81,6 +83,8 @@ public final class AppSettings {
     private var alwaysOnConsentShownKey: String { fakeKeyPrefix + Key.alwaysOnConsentShown }
     private var alwaysOnKeepFromKey: String { fakeKeyPrefix + Key.alwaysOnKeepFrom }
     private var alwaysOnOffNoticeSentKey: String { fakeKeyPrefix + Key.alwaysOnOffNoticeSent }
+    private var alwaysOnWindowKey: String { fakeKeyPrefix + Key.alwaysOnWindow }
+    private var alwaysOnKeptWhileOffKey: String { fakeKeyPrefix + Key.alwaysOnKeptWhileOff }
 
     /// The store these settings live in (the UI-test suite under `-uiTesting`), for per-Mac state kept outside
     /// AppSettings, such as `ShortcutSettings`.
@@ -133,6 +137,12 @@ public final class AppSettings {
     /// "Always-on listening" on this device (Settings → Always-on). Per device, never synced: the iPhone and the Mac
     /// each have their own. Off by default.
     public var alwaysOn: Bool { didSet { defaults.set(alwaysOn, forKey: alwaysOnKey) } }                        // default false
+    /// "Keep sound for" (Settings → Always-on, Mac only; issue #109, Liam 2026-12-19): how long always-on keeps sound
+    /// that was not saved. Per Mac, never synced; 1 hour by default. The iPhone never reads it and keeps an hour
+    /// (`AlwaysOnController.window`). Raising it shows the window consent sheet first.
+    public var alwaysOnWindow: AlwaysOnWindow {
+        didSet { defaults.set(alwaysOnWindow.rawValue, forKey: alwaysOnWindowKey) }
+    }   // default .hour
 
     /// "Summarise recordings automatically" on this device (Settings → Summaries). Per device, never synced. Its
     /// default (`autoSummariesDefault`) is on, except in Debug builds with the real engine; the key is written only
@@ -293,6 +303,14 @@ public final class AppSettings {
         set { defaults.set(newValue, forKey: alwaysOnKeepFromKey) }
     }
 
+    /// Always-on was turned off with Keep Until It Expires (issue #109): the buffer stays on the device while the setting
+    /// is off, pruned by the window, and can still be saved from Settings → Always-on. Cleared by turning it on again,
+    /// by Delete All and once nothing is left. Bookkeeping, not a user setting; per device, never synced.
+    public var alwaysOnKeptWhileOff: Bool {
+        get { defaults.bool(forKey: alwaysOnKeptWhileOffKey) }
+        set { defaults.set(newValue, forKey: alwaysOnKeptWhileOffKey) }
+    }
+
     /// iPhone: this off episode already posted its "Always-on is off" notification after a background launch; cleared
     /// when always-on listens again. Bookkeeping, not a user setting; per device, never synced.
     public var alwaysOnOffNoticeSent: Bool {
@@ -358,6 +376,8 @@ public final class AppSettings {
         unnamedVoicesExpanded = defaults.object(forKey: Key.unnamedVoicesExpanded) as? Bool ?? false
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
         alwaysOn = defaults.object(forKey: fakeKeyPrefix + Key.alwaysOn) as? Bool ?? false
+        alwaysOnWindow = defaults.string(forKey: fakeKeyPrefix + Key.alwaysOnWindow).flatMap(AlwaysOnWindow.init(rawValue:))
+            ?? .hour
         autoSummaries = defaults.object(forKey: fakeKeyPrefix + Key.autoSummaries) as? Bool ?? autoSummariesDefault
         suggestTags = defaults.object(forKey: fakeKeyPrefix + Key.suggestTags) as? Bool ?? true
         suggestSpace = defaults.object(forKey: fakeKeyPrefix + Key.suggestSpace) as? Bool ?? true

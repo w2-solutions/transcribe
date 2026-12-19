@@ -167,11 +167,12 @@ info_has() {
     END { exit !found }
   ' project.yml
 }
-# Always-on listening (2026-11-28): both microphone strings say that it keeps the last hour.
+# Always-on listening (2026-11-28): both microphone strings mention it; the iPhone's keeps the last hour, the Mac's
+# up to 7 days (issue #109, 2026-12-19).
 expect_rc "project.yml: the iPhone's microphone string mentions always-on" 0 info_has Transcribe NSMicrophoneUsageDescription \
   "If you turn on always-on, it keeps listening and holds the last hour of sound on this iPhone."
 expect_rc "project.yml: the Mac's microphone string mentions always-on" 0 info_has TranscribeMac NSMicrophoneUsageDescription \
-  "If you turn on always-on, it keeps listening and holds the last hour of sound from the built-in microphone."
+  "If you turn on always-on, it keeps listening and holds recent sound from the built-in microphone on this Mac, the last hour unless you choose up to 7 days."
 expect_rc "release-mac.sh --check-info-plist needs a file" 2 ./scripts/release-mac.sh --check-info-plist
 if [ "$(uname -s)" = Darwin ]; then
   # info_plist FILE KEY=VALUE...: a minimal Info.plist with string values ("KEY=" is an empty string).

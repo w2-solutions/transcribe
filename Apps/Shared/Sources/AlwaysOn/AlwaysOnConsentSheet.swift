@@ -16,7 +16,8 @@ struct AlwaysOnConsentSheet: View {
 
     var body: some View {
         let paragraphs = AlwaysOnCopy.consentParagraphs(platform: env.alwaysOn.platform,
-                                                        musicVerified: AlwaysOnAudio.musicVerified)
+                                                        musicVerified: AlwaysOnAudio.musicVerified,
+                                                        window: env.alwaysOn.window)
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
