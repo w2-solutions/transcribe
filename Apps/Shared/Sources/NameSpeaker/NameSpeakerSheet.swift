@@ -1012,5 +1012,5 @@ struct NameSheetDetent: CustomPresentationDetent {
 /// The sheet's first height while "More options" is closed (P-Name): the clips, the name, its suggestion pills, Save
 /// and the Not now / More options line.
 struct NameSheetCompactDetent: CustomPresentationDetent {
-    static func height(in context: Context) -> CGFloat? { Swift.min(context.maxDetentValue, 540) }
+    static func height(in context: Context) -> CGFloat? { Swift.min(context.maxDetentValue, 600) }
 }
