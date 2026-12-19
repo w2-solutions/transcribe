@@ -93,4 +93,55 @@ final class MacGlassShellTests: FlowTestCase {
         app.waitFor(AX.Inspector.toggle).click()
         app.waitFor(AX.Inspector.tab("info"))
     }
+
+    /// The transcript's four controls at the window's top right answer a real click each, also once the transcript has
+    /// been clicked and has the keyboard (Liam, 2026-12-19: none of them did).
+    @MainActor func testTheTranscriptToolbarAnswersClicks() {
+        let app = launchCanvas(route: "transcript:1")
+        app.waitFor(AX.Transcript.screen, timeout: 20)
+        app.waitFor(AX.Inspector.tab("summary"))
+        let pasteboard = NSPasteboard.general
+        let kept = pasteboard.string(forType: .string)
+        defer { pasteboard.clearContents(); if let kept { pasteboard.setString(kept, forType: .string) } }
+
+        for round in ["as it opens", "with the transcript focused"] {
+            // The inspector toggle closes and opens it.
+            press(app.waitFor(AX.Inspector.toggle))
+            app.waitForGone(AX.Inspector.tab("summary"))
+            press(app.waitFor(AX.Inspector.toggle))
+            app.waitFor(AX.Inspector.tab("summary"))
+
+            // Share opens its menu.
+            press(app.waitFor(AX.Transcript.shareMenu))
+            assertMenu(app, has: "Export…", "Share, \(round)")
+
+            // Copy copies, and its arrow opens its menu.
+            pasteboard.clearContents()
+            press(app.waitFor(AX.Transcript.copyButton))
+            Wait.check(app, "Copy to fill the clipboard, \(round)") { _ in
+                pasteboard.string(forType: .string)?.contains("Thanks for coming out") == true
+            }
+            press(app.waitFor(AX.Transcript.copyButton + ".menu"))
+            assertMenu(app, has: "Copy Text Only", "Copy's arrow, \(round)")
+
+            // ⋯ opens its menu.
+            press(app.waitFor(AX.Transcript.moreButton))
+            assertMenu(app, has: "Find in Transcript", "More, \(round)")
+
+            app.waitFor(AX.Transcript.turnTimestamp(0)).click()
+            app.typeKey(" ", modifierFlags: [])
+        }
+    }
+
+    /// A mouse click at the control's middle, wherever XCUITest thinks it is hittable: what a person does.
+    @MainActor private func press(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+    }
+
+    @MainActor private func assertMenu(_ app: XCUIApplication, has title: String, _ what: String,
+                                       file: StaticString = #filePath, line: UInt = #line) {
+        let item = app.openMenuItem(matching: NSPredicate(format: "title == %@ OR label == %@", title, title))
+        XCTAssertTrue(item.isHittable, "\(what) opens no menu", file: file, line: line)
+        app.typeKey(.escape, modifierFlags: [])
+    }
 }

@@ -40,6 +40,9 @@ struct MacTranscriptPaneLayout<Toolbar: View, Content: View, Inspector: View>: V
             }
             .padding(.trailing, GlassMetrics.barInset)
             .frame(height: GlassMetrics.topBarHeight)
+            // Above the pane for clicks: its scroll view reaches up under this strip (clipping stops the drawing, not the
+            // clicks) and took every click on Share, Copy, ⋯ and the toggle (Liam, 2026-12-19).
+            .zIndex(1)
             HStack(spacing: Self.gap) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

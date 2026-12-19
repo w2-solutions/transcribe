@@ -32,7 +32,8 @@ struct MacTopBar: View {
                 GlassToolbarGroup {
                     GlassToolbarButton(systemImage: "sidebar.left", help: "Show Sidebar",
                                        id: AX.MacShell.sidebarToggle) {
-                        env.settings.macSidebarHidden = false
+                        // After the click, as Hide Sidebar does (`MacHomeSidebar`): this button goes too.
+                        Task { env.settings.macSidebarHidden = false }
                     }
                 }
             }

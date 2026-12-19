@@ -26,7 +26,9 @@ struct MacHomeSidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Button { env.settings.macSidebarHidden = true } label: {
+                // After the click has ended: the sidebar goes with this button in it, and a button removed inside its own
+                // click left SwiftUI holding that click, so the next one (Show Sidebar) did nothing (2026-12-19).
+                Button { Task { env.settings.macSidebarHidden = true } } label: {
                     Image(systemName: "sidebar.left")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DS.Colour.secondary)

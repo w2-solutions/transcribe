@@ -39,6 +39,10 @@ struct MacHomeView: View {
         let wantsInspector = home.pane == .recordings && selection.inspector.isOpen
         let fit = MacHomeLayout.fit(windowWidth: windowWidth, listWidth: env.settings.macListWidth,
                                     wantsSidebar: wantsSidebar, wantsInspector: wantsInspector)
+        // Whether there is room for it, open or not: `fit` says only whether it shows, so its toggle, once it had closed
+        // the inspector, read "no room" and stayed disabled (Liam, 2026-12-19).
+        let inspectorFits = MacHomeLayout.fit(windowWidth: windowWidth, listWidth: env.settings.macListWidth,
+                                              wantsSidebar: wantsSidebar, wantsInspector: true).showsInspector
         let contentWidth = max(0, windowWidth - (fit.showsSidebar ? MacHomeLayout.sidebarWidth : 0))
         // The room the list and the pane share: the inspector's width is the pane's to give, not the list's.
         let shared = max(0, contentWidth - (fit.showsInspector ? MacHomeLayout.inspectorWidth : 0))
@@ -60,7 +64,7 @@ struct MacHomeView: View {
                                     .frame(width: MacListDivider.width(env: env, available: shared))
                                 MacListDivider(available: shared)
                             }
-                            MacHomeDetail(inspectorFits: fit.showsInspector)
+                            MacHomeDetail(inspectorFits: inspectorFits)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     case .people:
@@ -70,6 +74,7 @@ struct MacHomeView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 MacTopBar(sidebarShown: fit.showsSidebar)
+                    .zIndex(1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
