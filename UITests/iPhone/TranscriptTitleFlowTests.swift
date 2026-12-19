@@ -206,6 +206,8 @@ final class TranscriptTitleFlowTests: FlowTestCase {
         XCTAssertTrue(isAuto(app), "Still automatic")
         // Made again, the summary brings its own title: there is no typed title in the way.
         app.waitFor(AX.Transcript.moreButton).press()
+        // Inside ⋯'s "AI" submenu since the glass build of 2026-12-19 (`transcript.menu.ai`).
+        app.waitFor(AX.Transcript.Menu.ai, timeout: 5).press()
         app.waitFor(AX.Transcript.Menu.summariseAgain, timeout: 5).press()
         Wait.label(app.element(AX.Transcript.title), equals: "Conversation summary", timeout: 30)
         XCTAssertTrue(isAuto(app), "The new title is automatic too")

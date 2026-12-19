@@ -149,7 +149,8 @@ final class MacCopyTests: FlowTestCase {
 
         // The same commands from the Edit menu, by name.
         marker = markPasteboard()
-        app.chooseMenuBar("Edit", ["Copy Transcript"])
+        // Recording → Copy Transcript (Edit → until the glass build of 2026-12-19, `mac-menus.md`).
+        app.chooseMenuBar("Recording", ["Copy Transcript"])
         assertWithSpeakersAndTimes(copied(replacing: marker))
     }
 

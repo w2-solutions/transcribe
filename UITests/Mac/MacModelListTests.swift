@@ -138,8 +138,9 @@ final class MacModelListTests: FlowTestCase {
     /// Save stores it ("Default"); a change is saved as "Custom". Save is disabled while nothing changed.
     @MainActor func testInstructionsResetAndSave() {
         let app = launch()
-        // The instructions are on Summaries since 2026-12-18 (the list is on Models).
-        app.waitFor(AX.Settings.pane("summaries")).click()
+        // The instructions are on the Summaries half of Summaries & Models (the list is on its Models half; one pane
+        // since the glass build of 2026-12-19, so the sidebar row would change nothing here).
+        app.chooseSummariesSegment("summaries")
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Custom")
         app.waitFor(AX.Summaries.instructionsEdit).click()
         app.waitFor(AX.Summaries.instructionsSheet)

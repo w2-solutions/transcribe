@@ -270,6 +270,32 @@ extension XCUIApplication {
 }
 
 /// Predicate waits on element properties (polled by XCTest; no sleeping).
+extension XCUIApplication {
+    /// A person's page (glass build of 2026-12-19, `iphone-glass.md` "A person"): opens "Advanced: how Transcribe
+    /// knows this voice" (`person.advanced`, value collapsed | expanded), which holds Auto-label, the samples and their
+    /// groups, Add a sample, Merge and Forget, and is closed unless the voice needs a new sample. The page's other
+    /// parts (the tiles, Recent recordings, Said recently, the contact card, sharing) are above it.
+    /// The iPhone's Name sheet (glass build of 2026-12-19, `naming-coach.md`): opens "More options"
+    /// (`nameSpeaker.moreOptions`, value Open | Closed), which holds Saved people, From Contacts…, the scope control,
+    /// Remember this voice and Discard Voice. It starts closed for a plain unnamed voice (open for a suggestion being
+    /// asked about, "Who said this?" and a voice heard on both streams). Does nothing where there is no such control:
+    /// the Mac's sheet shows everything.
+    @MainActor func openNameSheetMoreOptions(file: StaticString = #filePath, line: UInt = #line) {
+        let more = element(AX.NameSpeaker.moreOptions)
+        guard more.waitForExistence(timeout: 5) else { return }
+        if (more.value as? String) != "Open" {
+            scrollTo(AX.NameSpeaker.moreOptions, file: file, line: line).press()
+            Wait.value(element(AX.NameSpeaker.moreOptions), equals: "Open", file: file, line: line)
+        }
+    }
+
+    @MainActor func openPersonAdvanced(file: StaticString = #filePath, line: UInt = #line) {
+        let advanced = scrollTo(AX.Person.advanced, file: file, line: line)
+        if (advanced.value as? String) != "expanded" { advanced.press() }
+        Wait.value(element(AX.Person.advanced), equals: "expanded", file: file, line: line)
+    }
+}
+
 @MainActor enum Wait {
     @discardableResult
     static func until(_ element: XCUIElement, _ format: String, _ args: any CVarArg..., timeout: TimeInterval = 10,

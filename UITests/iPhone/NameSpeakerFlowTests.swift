@@ -158,9 +158,12 @@ final class NameSpeakerFlowTests: FlowTestCase {
     @MainActor func testShortSpeakerToSavedVoiceKeepsRemember() {
         let app = UITestApp.launch(seed: "shortKaran", route: "name:latest:S2")
         app.waitFor(AX.NameSpeaker.sheet, timeout: 20)
+        // The pill under the name field (the saved people show there while More options is closed).
         app.waitFor(AX.NameSpeaker.savedVoice("karan")).press()
 
-        let toggle = app.waitFor(AX.NameSpeaker.rememberToggle)
+        // Remember this voice is inside More options (glass build of 2026-12-19).
+        app.openNameSheetMoreOptions()
+        let toggle = app.scrollTo(AX.NameSpeaker.rememberToggle)
         Wait.enabled(toggle, true)
         Wait.until(toggle, "value == %@", "1", timeout: 5, "Remember should be on for a saved voice")
         Wait.label(app.waitFor(AX.NameSpeaker.rememberHelp), equals: "Adds this recording to Karan’s voice.")

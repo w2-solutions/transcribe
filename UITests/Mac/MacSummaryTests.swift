@@ -105,7 +105,8 @@ final class MacSummaryTests: FlowTestCase {
         let app = launch(card: 2)
         app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
-        app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Summarise Again", id: AX.Transcript.Menu.summariseAgain)
+        // Inside ⋯'s "AI" submenu since the glass build of 2026-12-19.
+        app.chooseFromPlainMenu(AX.Transcript.moreButton, path: ["AI", "Summarise Again"])
         Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
         Wait.until(app.waitFor(AX.Transcript.title), "label == %@", "Conversation summary", timeout: 30,
                    "The automatic title follows the new summary")

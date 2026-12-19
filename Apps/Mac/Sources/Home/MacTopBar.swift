@@ -15,13 +15,20 @@ struct MacTopBar: View {
     /// The content's width (the bar spans it).
     @State private var width: CGFloat = 1048
 
-    init() {}
+    /// The sidebar shows beside the bar (`MacHomeLayout.fit`: wanted, and the window has room for it).
+    private let sidebarShown: Bool
+
+    init(sidebarShown: Bool = true) {
+        self.sidebarShown = sidebarShown
+    }
 
     var body: some View {
-        let sidebarHidden = env.settings.macSidebarHidden
+        // No sidebar beside the bar (hidden by choice, or the window is too narrow): the bar keeps the window's edge.
+        let sidebarHidden = !sidebarShown
         let onPeople = home.pane == .people
         HStack(spacing: 10) {
-            if sidebarHidden {
+            // Show Sidebar only where it was hidden by choice; a narrow window brings it back by itself when widened.
+            if env.settings.macSidebarHidden {
                 GlassToolbarGroup {
                     GlassToolbarButton(systemImage: "sidebar.left", help: "Show Sidebar",
                                        id: AX.MacShell.sidebarToggle) {

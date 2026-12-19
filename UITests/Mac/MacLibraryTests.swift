@@ -205,6 +205,8 @@ final class MacLibraryTests: FlowTestCase {
         Wait.check(app.waitFor(AX.Tags.option(0)), "Work deleted") { _ in self.manageTagNames(app) == ["Personal"] }
         closeManageTags(app)
         app.assertCount(3, of: AX.Home.row)   // the filter went with the tag: all three
+        // The scope bar shows only while searching (glass build of 2026-12-19): the field's focus brings it back.
+        app.showSearchScopeBar()
         Wait.value(app.element(AX.MacHome.menu("tag")), equals: "None")
         XCTAssertFalse(app.element(AX.Home.rowTags(0)).exists, "A has no tag left")
 

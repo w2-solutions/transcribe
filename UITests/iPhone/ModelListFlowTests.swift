@@ -80,8 +80,9 @@ final class ModelListFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro")
         Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. qwen3:14b")
-        app.portBBackToSettingsRoot()
-        Wait.until(app.scrollTo(AX.Settings.row("models")), "value CONTAINS %@", "Apple’s model on MacBook Pro")
+        // Glass build: Models is under Summaries & Models, whose Models row names the first ready model.
+        app.goBack()
+        Wait.until(app.scrollTo(AX.Summaries.uses), "value CONTAINS %@", "Apple’s model on MacBook Pro")
     }
 
     /// The row's ⋯ menu removes it and the notes say how to bring it back; Add Model, the card's last row, lists it

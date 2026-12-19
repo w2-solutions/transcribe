@@ -13,6 +13,8 @@ final class VoiceGroupsFlowTests: FlowTestCase {
         let app = UITestApp.launch(seed: "voiceGroups", route: "voice:Tom", channel: channel)
         app.waitFor(AX.Person.screen, timeout: 20)
         Wait.label(app.waitFor(AX.Person.name), equals: "Tom")
+        // The samples, groups, Auto-label, Add a sample, Merge and Forget are inside Advanced (glass build of 2026-12-19).
+        app.openPersonAdvanced()
         return app
     }
 
@@ -82,6 +84,7 @@ final class VoiceGroupsFlowTests: FlowTestCase {
         app.goBack()
         app.portBOpenPerson("Tom")
         Wait.label(app.waitFor(AX.Person.name), equals: "Tom")
+        app.openPersonAdvanced()
         expectGroup(app, 1, titled: "Far · 3")
         expectGroup(app, 0, titled: "Close · 3")
     }

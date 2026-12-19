@@ -1,9 +1,12 @@
 import XCTest
 
 /// Chat on the Mac (`summaries-ui.md` "Decisions: chat UI"; written and compiled in M16, never run without Liam's OK):
-/// the pane header's Chat (`transcript.chatToggle`, redesign of 2026-12-16; it was the window toolbar's) and View →
-/// Show Chat (⌘J) open a trailing inspector beside the transcript; it stays open across
-/// recordings and each recording gets a new chat; Return sends, Esc stops. The `summaries` seed with automatic
+/// the inspector's Chat tab (`transcript.chatToggle`: the Chat segment of `inspector.tabs` since the glass build of
+/// 2026-12-19; it was the pane header's Chat toggle) and Recording → Show Chat (⌘J; View → Show Chat until then) show
+/// the chat in the inspector beside the transcript; it stays open across
+/// recordings and each recording gets a new chat; Return sends, Esc stops. The Chat tab's panel has no × and no Esc
+/// to close (`testThePanelClosesFromItsOwnCloseButtonAndEsc` still tests those and is expected to fail: see
+/// `redesign-status.md` "Glass build"). Updated for the glass build without a compiler; not run. The `summaries` seed with automatic
 /// summaries off (Library order E, D, A, B, C) and the fake model's fixed answer (`TRANSCRIBE_LLM=lingering`: 3 s a
 /// snapshot). On the Mac a message's text is its `label`, read as such (a question is a static text there, whose
 /// `value` is its slug, so `Wait.label` would read the slug), and its slug is read from `AX.Chat.messageState`: an
@@ -23,20 +26,28 @@ final class MacChatTests: FlowTestCase {
         return app
     }
 
-    /// The pane header's Chat opens the inspector and closes it again; ⌘J does the same.
+    /// The inspector's Chat tab shows the chat and another tab takes its place; ⌘J opens the inspector at Chat and
+    /// closes it again, and so does Recording → Hide Chat.
     @MainActor func testToolbarChatAndCommandJToggleTheInspector() {
         let app = launch(route: "transcript:2")
         XCTAssertFalse(app.element(AX.Chat.panel).exists, "Closed until asked for")
         app.waitFor(AX.Transcript.chatToggle).click()
         app.waitFor(AX.Chat.panel)
         app.waitFor(AX.Chat.note)
-        XCTAssertFalse(app.element(AX.Chat.done).exists, "No Done on the Mac: the inspector closes from the pane header's Chat")
-        app.element(AX.Transcript.chatToggle).click()
+        XCTAssertFalse(app.element(AX.Chat.done).exists, "No Done on the Mac: the Chat tab is the way in and out")
+        app.waitFor(AX.Inspector.tab("summary")).click()
         app.waitForGone(AX.Chat.panel)
 
         app.shortcut("j")
         app.waitFor(AX.Chat.panel)
-        app.chooseMenuBar("View", ["Hide Chat"])
+        // ⌘J again closes the inspector while it is at Chat.
+        app.shortcut("j")
+        app.waitForGone(AX.Chat.panel)
+        app.waitForGone(AX.Inspector.tab("summary"))
+
+        app.shortcut("j")
+        app.waitFor(AX.Chat.panel)
+        app.chooseMenuBar("Recording", ["Hide Chat"])
         app.waitForGone(AX.Chat.panel)
     }
 
@@ -114,7 +125,8 @@ final class MacChatTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Chat.message(0)).exists, "Each recording gets a new chat")
     }
 
-    /// A failed recording with turns has the ready layout: the pane header's Chat, and View → Show Chat (⌘J) with it.
+    /// A failed recording with turns has the ready layout: the inspector's Chat tab, and Recording → Show Chat (⌘J)
+    /// with it.
     @MainActor func testCommandJOnAFailedRecordingWithTurns() {
         let app = launch(route: "transcript:latest", seed: "failedProcessing")
         app.waitFor(AX.Transcript.retryButton)
@@ -122,7 +134,7 @@ final class MacChatTests: FlowTestCase {
         app.shortcut("j")
         app.waitFor(AX.Chat.panel)
         app.waitFor(AX.Chat.note)
-        app.chooseMenuBar("View", ["Hide Chat"])
+        app.chooseMenuBar("Recording", ["Hide Chat"])
         app.waitForGone(AX.Chat.panel)
     }
 

@@ -12,13 +12,16 @@ import XCTest
 /// Ported to the redesign of 2026-12-16 (tranche 3.3b): the recording list is the home's timeline.
 final class MacCrossDeviceTests: FlowTestCase {
     @MainActor private func record(_ app: XCUIApplication, rows: Int) {
+        // ⌘N records in the main window's detail pane (glass build of 2026-12-19).
         app.shortcut("n")
-        app.waitFor(AX.Mac.recordingWindow)
+        app.waitForRecordingPane()
         let elapsed = app.waitFor(AX.Recording.elapsed)
         Wait.label(elapsed, changesFrom: elapsed.textValue, timeout: 5)
         app.element(AX.Recording.stopButton).click()
-        app.waitForGone(AX.Mac.recordingWindow)
+        app.waitForGone(AX.Recording.screen)
         app.waitFor(AX.Transcript.screen, timeout: 15)
+        // The people chips and the ask's chip menus are on the inspector's Info tab while the inspector is drawn.
+        app.showTranscriptInfo()
         app.portBWaitForFinished(row: 0, timeout: 15)
         app.assertCount(rows, of: AX.Home.row)
     }

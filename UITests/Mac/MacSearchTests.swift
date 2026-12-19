@@ -1,11 +1,14 @@
 import XCTest
 
-/// Round 3's search, in the Mac home's header since the redesign of 2026-12-16 (`home-timeline.md` "Mac home"): the
-/// field with "Person ▾", "Tag ▾", "When ▾" and "Whose ▾" inside it narrows the timeline (the `library` seed: A and B on
+/// Round 3's search, in the Mac window's top bar since the glass build of 2026-12-19 (`mac-shell-glass.md`): the
+/// field, and under it while searching (the field has the focus, or the search holds words or a choice) the scope bar
+/// with "Person", "Tag", "When" and "From" (ids still `mac.home.menu.person|tag|when|whose`), narrows the timeline (the `library` seed: A and B on
 /// Wed 18 Nov in the afternoon with Liam and Karan, A tagged Work, B Work and Ideas; C on Tue 17 Nov at 09:02 with Liam
 /// and an unnamed voice, no tag; tags in title order Ideas, Personal, Work). What is chosen in a menu is its value
-/// ("Karan", or "None"); there are no chips under the field. Compiled, never run by agents (Mac UI tests take over the
-/// screen).
+/// ("Karan", or "None"); there are no chips under the field. ⌘F is Find in Transcript while a transcript is on screen,
+/// so the tests focus the field with Search Library (⌥⌘F). `testTheFilterRowAlwaysShows` still tests the menus
+/// showing from launch and the rows never moving, which the scope bar replaced: expected to fail (see
+/// `redesign-status.md` "Glass build"). Updated for the glass build without a compiler; not run.
 final class MacSearchTests: FlowTestCase {
     @MainActor private func launchLibrary() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
@@ -14,10 +17,10 @@ final class MacSearchTests: FlowTestCase {
         return app
     }
 
-    /// ⌘F focuses the field (no transcript has the keyboard focus).
+    /// Search Library (⌥⌘F) focuses the field, whether or not a transcript is on screen.
     @MainActor private func focusSearch(_ app: XCUIApplication) -> XCUIElement {
         let field = app.waitFor(AX.MacHome.search)
-        app.shortcut("f")
+        app.shortcut("f", [.command, .option])
         Wait.check(field, "the search field to take focus") { $0.hasKeyboardFocusValue }
         return field
     }
@@ -70,6 +73,7 @@ final class MacSearchTests: FlowTestCase {
         Wait.value(app.waitFor(AX.MacHome.menu("person")), equals: "Karan")
         app.chooseFromHeaderMenu("person", item: "Karan", id: AX.MacHome.menuItem("person", "1"))
         app.assertCount(3, of: AX.Home.row)
+        app.showSearchScopeBar()
         Wait.value(app.element(AX.MacHome.menu("person")), equals: "None")
     }
 
@@ -81,6 +85,7 @@ final class MacSearchTests: FlowTestCase {
         app.assertCount(1, of: AX.Home.row)
         app.waitFor(AX.MacHome.searchClear).click()
         app.assertCount(3, of: AX.Home.row)
+        app.showSearchScopeBar()
         Wait.value(app.waitFor(AX.MacHome.menu("tag")), equals: "None")
 
         app.chooseFromHeaderMenu("tag", item: "💼  Work", id: AX.MacHome.menuItem("tag", "2"))
@@ -89,6 +94,7 @@ final class MacSearchTests: FlowTestCase {
         Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "noResults")
         app.button(AX.MacHome.timelineEmptyClear, title: "Clear Search").click()
         app.assertCount(3, of: AX.Home.row)
+        app.showSearchScopeBar()
         Wait.value(app.element(AX.MacHome.menu("tag")), equals: "None")
         Wait.value(app.element(AX.MacHome.menu("when")), equals: "None")
     }
@@ -109,6 +115,7 @@ final class MacSearchTests: FlowTestCase {
 
         // Delete in the empty field removes the last choice.
         field.typeKey(.delete, modifierFlags: [])
+        app.showSearchScopeBar()
         Wait.value(app.element(AX.MacHome.menu("person")), equals: "None")
         app.assertCount(3, of: AX.Home.row)
 

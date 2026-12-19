@@ -33,7 +33,8 @@ final class ContactsRedesignTests: FlowTestCase {
         Wait.label(app.element(AX.Person.contactPhone(0)), contains: "mobile")
         Wait.label(app.waitFor(AX.Person.contactEmail(0)), contains: "karan@northside.build")
         XCTAssertFalse(app.element(AX.Person.contactEdit).exists, "the fake has no Apple contact view")
-        app.waitFor(AX.Person.voiceHeading)
+        // The "Voice" heading went with the glass build of 2026-12-19: the samples are inside Advanced.
+        app.scrollTo(AX.Person.advanced)
     }
 
     /// Edit → Unlink Contact: the voice keeps its name and the Contact card goes; Link a Contact… opens the list with the
@@ -67,7 +68,8 @@ final class ContactsRedesignTests: FlowTestCase {
         let app = launchOnPeople(contacts: "canvas")
         app.waitFor(AX.People.unnamedRowName(1)).press()
         app.waitFor(AX.NameSpeaker.sheet)
-        app.waitFor(AX.NameSpeaker.fromContacts).press()
+        app.openNameSheetMoreOptions()   // From Contacts… is inside More options (glass build of 2026-12-19)
+        app.scrollTo(AX.NameSpeaker.fromContacts).press()
         app.waitFor(AX.Contacts.picker)
         // The fake's list, by name: Dana White, Karan Mehta, Karan Singh, Karanjit Dhillon, Priya Nair, Sam Carter.
         Wait.label(app.waitFor(AX.Contacts.pickerRow(3)), contains: "Karanjit Dhillon")
@@ -95,7 +97,8 @@ final class ContactsRedesignTests: FlowTestCase {
         let app = launchOnPeople(contacts: "canvas")
         app.waitFor(AX.People.unnamedRowName(0)).press()   // "Priya?": the field holds "Priya"
         app.waitFor(AX.NameSpeaker.sheet)
-        app.waitFor(AX.NameSpeaker.fromContacts).press()
+        app.openNameSheetMoreOptions()   // From Contacts… is inside More options (glass build of 2026-12-19)
+        app.scrollTo(AX.NameSpeaker.fromContacts).press()
         app.waitFor(AX.Contacts.picker)
         Wait.label(app.waitFor(AX.Contacts.pickerRow(0)), contains: "Priya Nair")
         XCTAssertFalse(app.element(AX.Contacts.pickerRow(1)).exists, "only the contacts the search finds")
@@ -109,7 +112,8 @@ final class ContactsRedesignTests: FlowTestCase {
         let app = launchOnPeople(contacts: "denied")
         app.waitFor(AX.People.unnamedRowName(1)).press()
         app.waitFor(AX.NameSpeaker.sheet)
-        app.waitFor(AX.NameSpeaker.fromContacts).press()
+        app.openNameSheetMoreOptions()   // From Contacts… is inside More options (glass build of 2026-12-19)
+        app.scrollTo(AX.NameSpeaker.fromContacts).press()
         app.waitFor(AX.Contacts.deniedOpenSettings)
         XCTAssertTrue(app.staticTexts["Contacts access is off. You can turn it on in Settings."].firstMatch.exists)
         app.element(AX.Contacts.deniedNotNow).press()
@@ -122,7 +126,8 @@ final class ContactsRedesignTests: FlowTestCase {
         let app = launchOnPeople(contacts: "ask")
         app.waitFor(AX.People.unnamedRowName(1)).press()
         app.waitFor(AX.NameSpeaker.sheet)
-        app.waitFor(AX.NameSpeaker.fromContacts).press()
+        app.openNameSheetMoreOptions()   // From Contacts… is inside More options (glass build of 2026-12-19)
+        app.scrollTo(AX.NameSpeaker.fromContacts).press()
         app.waitFor(AX.Contacts.picker)
         app.waitFor(AX.Contacts.pickerRow(0))
     }
@@ -176,6 +181,7 @@ final class ContactsRedesignTests: FlowTestCase {
         app.waitFor(AX.Tabs.people, timeout: 20).press()
         app.waitFor(AX.People.unnamedRowName(1), timeout: 20).press()
         app.waitFor(AX.NameSpeaker.sheet)
+        app.openNameSheetMoreOptions()
         XCTAssertFalse(app.element(AX.NameSpeaker.fromContacts).exists)
     }
 }

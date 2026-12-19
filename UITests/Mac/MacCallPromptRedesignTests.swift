@@ -2,9 +2,10 @@ import XCTest
 
 /// The call prompt and the record control on the redesign's home (the canvas seed; boards R-Mac-CallPrompt,
 /// R-Mac-CallEnded and A2-Mac). The prompt's behaviour is `MacCallPromptTests`; these check what the boards changed:
-/// the prompt's width and words, and the home's record capsule (`MacHomeRecordArea` at the foot of the timeline: the
-/// key, whose value is the source, "New Recording" with the source, its menu with Import Audio…, and the live strip in
-/// its place while recording). Never run while `/Applications/Transcribe.app` shares the test copy's bundle id, and
+/// the prompt's width and words, and the record capsule, in the top bar since the glass build of 2026-12-19
+/// (`mac-shell-glass.md`: "Record", its chevron whose value is the source, its menu of verbs with Import Audio…, and
+/// "Stop · 0:12" in its place while recording, which shows in the detail pane). Updated for the glass build without a
+/// compiler; not run. Never run while `/Applications/Transcribe.app` shares the test copy's bundle id, and
 /// never two Mac UI runs at once.
 final class MacCallPromptRedesignTests: FlowTestCase {
     private let microphone = "Microphone", both = "Microphone and Mac audio"
@@ -31,35 +32,39 @@ final class MacCallPromptRedesignTests: FlowTestCase {
         app.waitForGone(AX.CallPrompt.panel, timeout: 5)
     }
 
-    /// The capsule's key says the source as its value, and the words under "New Recording" name it too.
+    /// The capsule reads "Record" (it carries no value since the glass build), and its chevron ("Record From") names
+    /// the source as its value.
     @MainActor func testTheCapsuleNamesTheSource() {
         let app = launch(source: "both")
         let key = app.waitFor(AX.MacHome.recordControl)
-        Wait.check(key, "the key to read “\(both)”") { ($0.value as? String) == self.both }
+        Wait.until(key, "label == %@", "Record")
         let words = app.waitFor(AX.MacHome.source)
         Wait.check(words, "the words to read “\(both)”") { ($0.value as? String) == self.both }
     }
 
-    /// The words open the record menu: the sources and Import Audio…; picking one records with it.
+    /// The chevron opens the record menu: one verb per source and Import Audio…; picking one records with it, in the
+    /// detail pane.
     @MainActor func testTheWordsOpenTheRecordMenu() {
         let app = launch(source: "both")
-        app.waitFor(AX.MacHome.source).click()
-        for title in [both, microphone, "Mac audio only", "Import Audio…"] {
-            XCTAssertTrue(app.menuItems[title].firstMatch.waitForExistence(timeout: 5), "The menu lists “\(title)”")
+        app.openRecordMenu()
+        for title in [RecordingSourceTitles.recordBoth, RecordingSourceTitles.recordMicrophoneOnly,
+                      RecordingSourceTitles.recordMacAudioOnly, "Import Audio…"] {
+            XCTAssertTrue(app.openMenuItem(matching: NSPredicate(format: "title == %@", title)).exists,
+                          "The menu lists “\(title)”")
         }
-        app.menuItems[microphone].firstMatch.click()
-        app.waitFor(AX.Mac.recordingWindow)
+        app.chooseMenuItem(RecordingSourceTitles.recordMicrophoneOnly, id: AX.Mac.toolbarRecordSource("microphone"))
+        app.waitForRecordingPane()
         Wait.label(app.waitFor(AX.Recording.source), equals: "Recording the microphone")
         app.element(AX.Recording.stopButton).click()
-        app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
+        app.waitForGone(AX.Recording.screen, timeout: 15)
     }
 
-    /// A click on the key records; the live strip takes the capsule's place until the recording stops.
+    /// A click on the capsule records in the detail pane; "Stop" takes the capsule's place, and the sidebar shows the
+    /// recording line, until the recording stops.
     @MainActor func testTheKeyRecordsAndTheStripTakesItsPlace() {
         let app = launch()
         app.waitFor(AX.MacHome.recordControl).click()
-        app.waitFor(AX.Mac.recordingWindow)
-        app.typeKey(.escape, modifierFlags: [])
+        app.waitForRecordingPane()
         app.waitFor(AX.Mac.toolbarRecordingPill)
         XCTAssertFalse(app.element(AX.MacHome.recordControl).exists, "no record key while recording")
         app.element(AX.Mac.toolbarStop).click()

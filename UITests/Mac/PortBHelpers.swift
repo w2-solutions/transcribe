@@ -17,24 +17,50 @@ import XCTest
 //   source under "New Recording" (`mac.home.source`, its value the source); a right-click on the key opens its menu;
 // - Voices is People (`mac.home.people`), a voice's page the person page (`person.screen`);
 // - the Settings tabs are panes (`settings.pane.<raw>`).
+//
+// The glass build of 2026-12-19 moved these again, ids kept (`mac-shell-glass.md`): the Now card and the footer are in
+// the sidebar's Now area (`mac.shell.now`); the record control is the red "Record" capsule in the top bar
+// (`mac.home.recordControl`), whose chevron (`mac.home.source`, value the source) opens its menu with a click; the
+// header's Person, Tag, When and From menus show only while searching (`showSearchScopeBar()`); a recording started
+// in the app shows in the detail pane (`recording.screen`), not in the Recording window; Settings has no Shortcuts or
+// Models row (`PortBPane`).
 
 /// The Settings panes' raw values and titles (`MacSettingsPane`; the UI-test target does not link TranscribeKit).
+/// Since the glass build of 2026-12-19 (`settings-glass.md`) the sidebar has no Shortcuts or Models row: Shortcuts is
+/// part of General and Models a segment of Summaries & Models, so those two cases open the pane that holds them.
 enum PortBPane: String {
-    case overview, icloud, sharing, claude, recording, alwaysOn, shortcuts, dictation, models, summaries, general, about
+    case overview, icloud, sharing, claude, recording, calls, alwaysOn, shortcuts, dictation, models, summaries, general, about
+
+    /// The sidebar row that shows this pane (`settings.pane.<raw>`).
+    var sidebarRaw: String {
+        switch self {
+        case .shortcuts: "general"
+        case .models: "summaries"
+        default: rawValue
+        }
+    }
+
+    /// The Summaries | Models half this pane is, when it is one.
+    var summariesSegment: String? {
+        switch self {
+        case .models: "models"
+        case .summaries: "summaries"
+        default: nil
+        }
+    }
 
     var title: String {
         switch self {
         case .overview: "Overview"
         case .icloud: "iCloud"
         case .sharing: "Sharing"
-        case .claude: "AI apps"
+        case .claude: "AI app access"
         case .recording: "Recording"
+        case .calls: "Calls"
         case .alwaysOn: "Always-on"
-        case .shortcuts: "Shortcuts"
         case .dictation: "Dictation"
-        case .models: "Models"
-        case .summaries: "Summaries"
-        case .general: "General"
+        case .models, .summaries: "Summaries & Models"
+        case .general, .shortcuts: "General"
         case .about: "About"
         }
     }
@@ -71,16 +97,18 @@ extension XCUIApplication {
     /// Narrows the timeline to one tag through the header's "Tag ▾" menu (a menu item's title is the tag's name, after
     /// its emoji when it has one).
     @MainActor func portBFilterByTag(named name: String, file: StaticString = #filePath, line: UInt = #line) {
+        showSearchScopeBar(file: file, line: line)
         waitFor(AX.MacHome.menu("tag"), file: file, line: line).click()
         let item = menuItems.matching(NSPredicate(format: "title == %@ OR title ENDSWITH %@", name, " \(name)")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), "Tag ▾ has no “\(name)”", file: file, line: line)
         item.click()
     }
 
-    /// Opens the record key's menu with a right-click on the key: with Mac audio the sources, then Import Audio… and,
-    /// while always-on can be turned on, Always-On Listening….
+    /// Opens the Record capsule's menu with a click on its chevron (`mac.home.source`; glass build of 2026-12-19):
+    /// with Mac audio the three "Record …" verbs, then Import Audio… and, while always-on can be turned on, Always-On
+    /// Listening….
     @MainActor func portBOpenRecordMenu(file: StaticString = #filePath, line: UInt = #line) {
-        waitFor(AX.MacHome.recordControl, file: file, line: line).rightClick()
+        waitFor(AX.MacHome.source, file: file, line: line).click()
     }
 
     /// Opens the record key's menu and chooses an item by identifier or title.
@@ -93,8 +121,8 @@ extension XCUIApplication {
         item.click()
     }
 
-    /// The record control names this source: the words under "New Recording" (`mac.home.source`, shown while Mac audio
-    /// can be recorded) carry it as their value.
+    /// The record control names this source: the Record capsule's chevron (`mac.home.source`, label "Record From")
+    /// carries it as its value.
     @MainActor func portBAssertRecordSource(_ source: String, file: StaticString = #filePath, line: UInt = #line) {
         let words = waitFor(AX.MacHome.source, file: file, line: line)
         Wait.check(words, "the record control to read “\(source)”", file: file, line: line) {
@@ -184,8 +212,10 @@ extension XCUIApplication {
     }
 
     /// The person page's sample group header (`person.group.<i>`) whose words contain `text` ("On your iPhone · 2").
+    /// The groups are inside Advanced since the glass build of 2026-12-19, which this opens first.
     @MainActor func portBPersonGroup(containing text: String, file: StaticString = #filePath,
                                      line: UInt = #line) -> XCUIElement {
+        openPersonAdvanced(file: file, line: line)
         let header = descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND (label CONTAINS %@ OR value CONTAINS %@)", "person.group.", text, text))
             .firstMatch
@@ -199,9 +229,10 @@ extension XCUIApplication {
     @MainActor func portBOpenSettings(_ pane: PortBPane, file: StaticString = #filePath, line: UInt = #line) {
         typeKey(",", modifierFlags: .command)
         waitFor(AX.Settings.sidebarWindow, file: file, line: line)
-        waitFor(AX.Settings.pane(pane.rawValue), file: file, line: line).click()
+        waitFor(AX.Settings.pane(pane.sidebarRaw), file: file, line: line).click()
         Wait.label(waitFor(AX.MacSettings.paneTitle, file: file, line: line), equals: pane.title, file: file, line: line)
         waitFor(AX.Settings.screen, file: file, line: line)
+        if let segment = pane.summariesSegment { chooseSummariesSegment(segment, file: file, line: line) }
     }
 
     /// The pane Settings shows now reads this title.

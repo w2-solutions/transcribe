@@ -38,7 +38,7 @@ built" (the timeline's data, rows, keys and menus there still hold). The kit rul
   the pane, or its window when `recordingPlacement == .window`), `NowCardView()` (left out only while it would show
   the recording and nothing else), "Always-on · Off" with Turn On (`AlwaysOnMenuItem.choose`), and the place line
   (`MacHomeFooter`, `mac.home.footer`, opens Settings → iCloud).
-- **Top bar** (`MacTopBar`, `mac.shell.topBar`, 52 high): `RecordCapsule` "Record" (`mac.home.recordControl`; menu
+- **Top bar** (`MacTopBar(sidebarShown:)`, given `fit.showsSidebar` by `MacHomeView`; `mac.shell.topBar`, 52 high; it keeps the window's edge while no sidebar shows, and offers Show Sidebar only while the sidebar is hidden by choice): `RecordCapsule` "Record" (`mac.home.recordControl`; menu
   `mac.home.source`, label "Record From", value the source) with `MacRecordMenuItems` (the three verbs of
   `RecordMenuModel`, ids `mac.toolbar.record.source.<raw>`, then Import Audio… and Always-On Listening…); while
   recording "Stop · 12:04" (`mac.toolbar.stop`, `starter.stop()`). Then the search field in `GlassSearchField`

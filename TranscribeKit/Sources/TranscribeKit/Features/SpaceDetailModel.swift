@@ -241,7 +241,7 @@ public enum SpacesCopy {
     public static func rulesFor(_ name: String) -> String { "Rules for \(name)" }
     public static let newRecordingsOn = "New recordings on"
     public static func letClaudeRead(_ name: String) -> String { "Let AI apps read \(name)" }
-    public static let claudeOnMac = "AI apps read it on your Mac, when Settings → AI apps is on there."
+    public static let claudeOnMac = "AI apps read it on your Mac, when Settings → AI app access is on there."
     public static func shareAllOf(_ name: String) -> String { "Share all of \(name) with" }
     public static let footnote = "Voices are recognised in every space, as today. A space only decides where a recording is filed and who can see it."
     public static let renameButton = "Rename Space…"

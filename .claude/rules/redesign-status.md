@@ -16,6 +16,10 @@ lead's `contracts.md`, `tranches.md` and briefs are in the project's `redesign/`
 `redesign-kit.md`, the data `schema-v11.md`, the names `redesign-skeleton.md`. This file says what is built, what ran
 and what has not.
 
+## Glass build (2026-12-19)
+
+The glass build (branch `claude/project-thread-vx2bjo`, not released; nothing compiled or run at the time of writing) redraws these screens. What was built per workstream, what was left out, the UI tests and what is not yet verified are in `redesign-glass-status.md` (split out: this file is at its size limit). Where it differs from the sections below, it wins.
+
 ## What is built (release 1)
 
 - **iPhone:** `TabShell` with Recordings, People, the record key, Search and Settings. Recordings is the home timeline

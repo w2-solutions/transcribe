@@ -82,7 +82,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         app.openMacPeople()
         app.peopleVoice(named: "Karan")
         app.peopleVoice(named: "Liam")
-        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 1")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Needs a name · 1")
     }
 
     /// ⋯ → Name Speakers… walks every unnamed voice; Not Now moves on, and the last one closes the sheet.

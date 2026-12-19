@@ -7,7 +7,9 @@ import XCTest
 /// The timeline under All: 0 "Physio appointment" (today 2:24 pm, Personal, "Is this Priya?"), 1 "Quote for the
 /// deck" (Sam's copy, today 11:05 am), 2 "Site handover with Karan", 3 "Weekly sync" (both Work), 4 "Kitchen tiles with
 /// Sam" (Renovation, all yesterday), 5 "Footy club committee" (Thu 10 Dec, Last week). A Mac static text carries its
-/// words in `value`, which `Wait.label` reads.
+/// words in `value`, which `Wait.label` reads. Since the glass build of 2026-12-19 (`mac-shell-glass.md`) Recordings,
+/// People and Settings are rows of the glass sidebar, the Record capsule and the search are in the top bar, and the
+/// Person, Tag, When and From menus show only while searching (updated here without a compiler; not run).
 final class MacHomeRedesignTests: FlowTestCase {
     @MainActor private func launch() -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
@@ -20,10 +22,14 @@ final class MacHomeRedesignTests: FlowTestCase {
     /// The header, the column and the pane as the board draws them, and the timeline's first rows.
     @MainActor func testHomeShowsTheHeaderTimelineAndRecordControl() {
         let app = launch()
-        for id in [AX.MacHome.sections, AX.MacHome.search, AX.MacHome.menu("person"), AX.MacHome.menu("tag"),
-                   AX.MacHome.menu("when"), AX.MacHome.menu("whose"), AX.MacHome.settings, AX.Spaces.switcher,
-                   AX.MacHome.recordControl, AX.MacHome.footer] {
+        for id in [AX.MacHome.recordings, AX.MacHome.people, AX.MacHome.search, AX.MacHome.settings,
+                   AX.Spaces.switcher, AX.MacHome.recordControl, AX.MacHome.footer] {
             app.waitFor(id)
+        }
+        // The four menus are the scope bar's, shown only while searching.
+        app.showSearchScopeBar()
+        for menu in ["person", "tag", "when", "whose"] {
+            app.waitFor(AX.MacHome.menu(menu))
         }
         Wait.value(app.element(AX.Home.section(0)), equals: "Today")
         Wait.label(app.element(AX.Home.rowTitle(0)), equals: "Physio appointment")
@@ -88,9 +94,10 @@ final class MacHomeRedesignTests: FlowTestCase {
         XCTAssertFalse(app.element("home.groupBy").exists, "No Group by control")
     }
 
-    /// Whose ▾ → Shared with me leaves only Sam's copy; the menu then names the choice.
+    /// From ▾ → Shared with me leaves only Sam's copy; the menu then names the choice.
     @MainActor func testWhoseMenuShowsOnlySharedCopies() {
         let app = launch()
+        app.showSearchScopeBar()
         app.waitFor(AX.MacHome.menu("whose")).click()
         app.chooseMenuItem("Shared with me", id: AX.MacHome.menuItem("whose", "shared"))
         Wait.value(app.macState(AX.Home.row(0)), equals: "shared")

@@ -1,8 +1,11 @@
 import XCTest
 
 /// The Mac transcript pane of the redesign of 2026-12-16 (`transcript-redesign.md`, tranche 2.6), new home only: the
-/// subtitle with the source and space, the space popover, the pane's Chat toggle and Share menu, the people chips. The
-/// `canvas` seed at its clock (Wed 16 Dec 2026, 3:30 pm); 1 is "Site handover with Karan" (in Work).
+/// subtitle with the source and space, the space popover, the Share menu, and since the glass build of 2026-12-19
+/// (`transcript-redesign.md` "Glass build") the inspector: its Chat tab (`transcript.chatToggle`, the old Chat
+/// toggle's id) and the people chips on its Info tab. The
+/// `canvas` seed at its clock (Wed 16 Dec 2026, 3:30 pm); 1 is "Site handover with Karan" (in Work). Updated for the
+/// glass build without a compiler; not run.
 final class MacTranscriptRedesignTests: FlowTestCase {
     static let now = "2026-12-16T15:30:00+11:00"
 
@@ -32,14 +35,21 @@ final class MacTranscriptRedesignTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.space), equals: "Space, Personal")
     }
 
-    /// The pane's Chat toggle opens the chat panel and closes it again.
+    /// The inspector's Chat tab shows the chat panel; another tab takes its place, and the toolbar's inspector toggle
+    /// closes the inspector.
     @MainActor func testTheChatToggleOpensThePanel() {
         let app = launch()
         XCTAssertFalse(app.element(AX.Chat.panel).exists, "Closed until asked for")
         app.waitFor(AX.Transcript.chatToggle).click()
         app.waitFor(AX.Chat.panel)
-        app.element(AX.Transcript.chatToggle).click()
+        app.waitFor(AX.Inspector.tab("info")).click()
         app.waitForGone(AX.Chat.panel)
+
+        app.element(AX.Transcript.chatToggle).click()
+        app.waitFor(AX.Chat.panel)
+        app.waitFor(AX.Inspector.toggle).click()
+        app.waitForGone(AX.Chat.panel)
+        app.waitForGone(AX.Inspector.tab("info"))
     }
 
     /// Share ▾ holds Export… (and Share With… where sharing runs).
@@ -50,9 +60,10 @@ final class MacTranscriptRedesignTests: FlowTestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
-    /// A person's chip opens its menu with Play….
+    /// A person's chip (on the inspector's Info tab) opens its menu with Play….
     @MainActor func testAPersonsChipHasItsMenu() {
         let app = launch()
+        app.showTranscriptInfo()
         app.waitFor(AX.Transcript.chip(0)).click()
         app.waitFor(AX.Transcript.chipMenu(0, "play"))
         app.typeKey(.escape, modifierFlags: [])

@@ -197,8 +197,10 @@ final class MacRecordingStarter {
         }
     }
 
-    /// The recording that is running, where it already shows.
-    private func showRunningRecording() {
+    /// The recording that is running, where it already shows: the detail pane, or the Recording window after Pop Out
+    /// or a start from the shortcut, the menu bar item or a call prompt. Never both (the Now card's recording line).
+    func showRunningRecording() {
+        guard env.recorder.isActive else { return }
         switch MacHomeState.shared.recordingPlacement {
         case .pane: showRecordingPane()
         case .window: showRecordingWindow()

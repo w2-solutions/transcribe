@@ -56,8 +56,9 @@ struct MacHomeDetail: View {
 
     @ViewBuilder private var content: some View {
         if showsLiveRecording {
-            // Fills the pane and draws its own rounded dark surface (W4); kept under the top bar's strip.
-            underTopBar { MacRecordingPane() }
+            // Fills the pane, draws its own rounded dark surface and keeps the top bar's strip and the window's gaps
+            // itself (W4): no wrapper here, which would pad it twice.
+            MacRecordingPane()
         } else if let owner = selection.sidebar.sharedOwnerKey {
             if let key = selection.sharedCopy, env.sharedWithMe?.copy(key: key)?.ownerKey == owner {
                 sharedTranscript(key)
@@ -133,8 +134,6 @@ struct MacHomeDetail: View {
                     transcriptFocused = true
                 }
             })
-            .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
-                                                           set: { selection.chatOpen = $0 }))
             .environment(\.transcriptInspector, inspector)
             .environment(\.transcriptInspectorFits, inspectorFits)
             .environment(\.transcriptOpenSummariesSettings, {
@@ -156,8 +155,6 @@ struct MacHomeDetail: View {
     private func sharedTranscript(_ key: String) -> some View {
         SharedTranscriptView(copyKey: key).id(key)
             .environment(\.transcriptPlaybackStarted, { transcriptFocused = true })
-            .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
-                                                           set: { selection.chatOpen = $0 }))
             .environment(\.transcriptInspector, inspector)
             .environment(\.transcriptInspectorFits, inspectorFits)
             .environment(\.transcriptOpenSummariesSettings, {
