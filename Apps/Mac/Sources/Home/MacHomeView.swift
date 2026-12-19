@@ -36,6 +36,8 @@ struct MacHomeView: View {
             if fit.showsSidebar {
                 GlassSidebar { MacHomeSidebar() }
                     .frame(width: MacHomeLayout.sidebarWidth)
+                    // Over the list, so the panel's shadow falls on the pinned headings as on the wash beside them.
+                    .zIndex(1)
             }
             ZStack(alignment: .topLeading) {
                 Group {

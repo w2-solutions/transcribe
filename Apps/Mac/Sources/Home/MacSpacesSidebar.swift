@@ -49,12 +49,9 @@ struct MacHomeSidebar: View {
             .accessibilityIdentifier(AX.MacHome.sections)
             Group {
                 if model.showsSpaces {
-                    VStack(alignment: .leading, spacing: 6) {
-                        InspectorSectionHeading(MacSidebarModel.spacesHeading)
-                            .padding(.horizontal, 10)
-                        MacSpacesSidebar()
-                    }
-                    .padding(.top, 16)
+                    // Its heading, with Edit and New on the same line, is the kit's `SpaceSidebar`'s.
+                    MacSpacesSidebar()
+                        .padding(.top, 12)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

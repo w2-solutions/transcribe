@@ -5,8 +5,9 @@ import SwiftUI
 /// `spaces.md` "Space options"): the heading "Spaces", All, every space with its full name, and "No space",
 /// with "Edit" and "New" small on the heading's line. It replaces the sideways `SpaceSwitcher` on the Mac, where names ran past the edge.
 ///
-/// A row chooses its space. The chosen row, and any row under the pointer, shows a ⋯ menu (`itemMenu`) in place of its
-/// recording count; right-click opens the same menu. A space's row accepts `itemDrop`.
+/// A row chooses its space; the chosen one is semibold with a short accent bar at its edge. The chosen row, and any
+/// row under the pointer, shows a ⋯ menu (`itemMenu`) in place of its recording count; right-click opens the same
+/// menu. A space's row accepts `itemDrop`.
 public struct SpaceSidebar: View {
     let items: [SpaceSwitcher.Item]
     let selection: UUID?
@@ -44,14 +45,11 @@ public struct SpaceSidebar: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                Text("Spaces")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                if let edit { command("Edit", label: "Edit Spaces", id: edit.id, action: edit.action) }
-                command("New", label: "New Space", id: newID, action: onNew)
+            InspectorSectionHeading("Spaces") {
+                HStack(spacing: 4) {
+                    if let edit { command("Edit", label: "Edit Spaces", id: edit.id, action: edit.action) }
+                    command("New", label: "New Space", id: newID, action: onNew)
+                }
             }
             .padding(.leading, 10)
             .padding(.trailing, 4)
@@ -125,8 +123,14 @@ public struct SpaceSidebar: View {
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background {
+                // A quiet mark, not a filled row: the sidebar's one filled row is the place chosen above (Recordings,
+                // People), which a space only narrows.
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.neutralFill)
+                    Capsule(style: .continuous)
+                        .fill(DS.Colour.accent)
+                        .frame(width: 3, height: 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 1)
                 }
             }
             .contentShape(Rectangle())

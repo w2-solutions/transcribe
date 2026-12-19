@@ -298,15 +298,16 @@ struct MacTimelineColumn: View {
         .accessibilityIdentifier(AX.Home.timeline)
     }
 
-    /// "Today" · "1", "Yesterday" · "3": every heading with its count. Sticky, on the ground.
+    /// "Today" · "1", "Yesterday" · "3": every heading with its count. Sticky, on the window's wash.
     private func heading(_ section: TimelineSection, index i: Int) -> some View {
         SectionHeading(section.heading, trailing: "\(section.count)", id: AX.Home.section(i))
-            .padding(.horizontal, 8)
+            .padding(.trailing, 8)   // no leading inset: the heading starts where the rows' times do
             .padding(.top, i == 0 ? 4 : 14)
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The headings stick over the rows on the wash: the plain ground keeps the rows from showing through.
-            .background(DS.Colour.ground)
+            // The headings stick over the rows: the window's own wash, lined up with it, keeps the rows from showing
+            // through without drawing a band.
+            .glassWashSlice()
     }
 
     private func emptyView(_ empty: MacHomeEmpty) -> some View {

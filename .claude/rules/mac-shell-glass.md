@@ -69,6 +69,20 @@ built" (the timeline's data, rows, keys and menus there still hold). The kit rul
   buttons); ids, keys and actions unchanged.
 - Gone: `MacHomeRecordControl` (file deleted), `MacLiveStripDock`, the search field's in-field menus.
 
+## Home fixes after the first look (2026-12-19)
+
+- **Pinned headings** draw `glassWashSlice()` (kit, `Glass.swift`): the window's own wash, lined up with the window, so
+  a heading hides the rows under it and shows no band. They start where the rows' times start. The sidebar has
+  `.zIndex(1)`, so its shadow falls on them too.
+- **One "Spaces" heading**: the kit's `SpaceSidebar` draws it (small capitals, Edit and New on its line).
+- **One filled row**: the place (Recordings, People, Shared with Me). The chosen space is semibold with a 3 pt accent bar
+  at its edge, no fill; it keeps the selected trait.
+- **The time is one line**: the Mac's `TimelineRail` is 70 wide (was 62) and shrinks to 0.85 at most. The iPhone's is
+  unchanged.
+- Left for a design call: the search field (at most 420) runs past the list column's edge.
+- Seen on screen (canvas seed, light, 1280 × 820, `design/glass-shots/G1/mac-02-home.png`) except the `zIndex`, added
+  after that screenshot. Not looked at: headings while scrolling, dark mode.
+
 ## Not built
 
 - The window still has its system title bar: the boards' traffic lights inside the sidebar need the window style

@@ -57,11 +57,12 @@ public extension View {
     /// The ground with a soft cool tint (cyan top left, purple bottom left, a little accent top right), so glass
     /// floating over it has something to bend. Replaces `screenBackground()` on roots that float glass. Plain
     /// colours, no glass; it also hides the scroll content background, as `screenBackground()` does.
-    func glassWash() -> some View {
-        self
-            .scrollContentBackground(.hidden)
-            .background { GlassWashBackground().ignoresSafeArea() }
-    }
+    func glassWash() -> some View { modifier(GlassWash()) }
+
+    /// The same wash behind a small opaque piece of a `glassWash()` screen, lined up with the screen's, so the piece
+    /// hides what scrolls under it and still cannot be seen (the Mac timeline's pinned headings). Outside a
+    /// `glassWash()` it is the plain ground.
+    func glassWashSlice() -> some View { modifier(GlassWashSlice()) }
 
     /// The PLAIN pane words sit on (the boards' white transcript pane): `DS.Colour.surface`, clipped to a continuous
     /// rounded rectangle, with a 1 pt hairline. Not glass.
@@ -71,6 +72,51 @@ public extension View {
             .background(DS.Colour.surface)
             .clipShape(shape)
             .overlay { shape.strokeBorder(DS.Colour.divider, lineWidth: 1) }
+    }
+}
+
+extension EnvironmentValues {
+    /// Where the nearest `glassWash()` is drawn, in global coordinates, for `glassWashSlice()`.
+    @Entry fileprivate var glassWashFrame: CGRect?
+}
+
+private struct GlassWash: ViewModifier {
+    @State private var frame: CGRect?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.glassWashFrame, frame)
+            .scrollContentBackground(.hidden)
+            .background {
+                GlassWashBackground()
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+                    .ignoresSafeArea()
+            }
+    }
+}
+
+private struct GlassWashSlice: ViewModifier {
+    @Environment(\.glassWashFrame) private var wash
+
+    func body(content: Content) -> some View {
+        content.background {
+            if let wash {
+                Color.clear
+                    .overlay(alignment: .topLeading) {
+                        GlassWashBackground()
+                            .frame(width: wash.width, height: wash.height)
+                            // Moved as it is drawn, so scrolling lays nothing out again.
+                            .visualEffect { drawing, proxy in
+                                let own = proxy.frame(in: .global)
+                                return drawing.offset(x: wash.minX - own.minX, y: wash.minY - own.minY)
+                            }
+                    }
+                    .clipped()
+                    .allowsHitTesting(false)
+            } else {
+                DS.Colour.ground
+            }
+        }
     }
 }
 
