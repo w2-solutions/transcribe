@@ -144,9 +144,8 @@ final class ModelListFlowTests: FlowTestCase {
     /// Reset to default fills in the default, Save stores it and goes back, and the row reads Default.
     @MainActor func testInstructionsResetAndSave() {
         let app = launchSettings()
-        // The instructions are on Summaries since 2026-12-18 (the list is on Models).
-        app.portBBackToSettingsRoot()
-        app.portBOpenSettingsRow("summaries")
+        // Glass build: Models is under Summaries & Models, and the instructions are on that page, one step back.
+        app.goBack()
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Custom")
         app.element(AX.Summaries.instructionsRow).press()
         app.waitFor(AX.Summaries.instructionsPage)

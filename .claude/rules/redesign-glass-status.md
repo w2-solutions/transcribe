@@ -9,7 +9,16 @@ paths:
 
 # Glass build (2026-12-19): where it stands
 
-Split out of `redesign-status.md` on 2026-12-19 (that file was at its size limit). The glass build redraws the redesign of 2026-12-16 from the boards in `/mnt/project-files/glass-build/` (Liam's go-ahead of 2026-12-19; decisions in `decisions.md` there, names in `contracts.md`). Branch `claude/project-thread-vx2bjo`, **not released**. It was written by twelve workstreams **with no Swift toolchain: at the time of writing nothing has been compiled, no logic test and no UI test has run, and nothing has run on a Mac, a simulator, a device or real iCloud.** No store schema, CloudKit, sync, speech, threshold, signing, entitlement or version change; new remembered choices are device-local settings.
+Split out of `redesign-status.md` on 2026-12-19 (that file was at its size limit). The glass build redraws the redesign of 2026-12-16 from the boards in `/mnt/project-files/glass-build/` (Liam's go-ahead of 2026-12-19; decisions in `decisions.md` there, names in `contracts.md`). Branch `claude/project-thread-vx2bjo`, **not released**. It was written by twelve workstreams with no Swift toolchain; gate G1 (next section) was its first compile and test run. Where the other glass rule files say "never compiled, never run", this file is the current state. No store schema, CloudKit, sync, speech, threshold, signing, entitlement or version change; new remembered choices are device-local settings.
+
+## Gate G1 (2026-12-19, branch `claude/project-thread-837in0`; Xcode 27.0)
+
+- **Builds**: the package with its tests, the Mac app (Debug, no team), the iPhone simulator app, and both UI test bundles compile. App code needed one fix: `import TranscribeMCPHost` in `MacFirstLaunchPane`. No behaviour changed and nothing was dropped.
+- **Logic** (affected suites only, not the full run): 253 of 253.
+- **iPhone simulator UI**: the eight classes below, 52 tests. 50 passed in the first run; `ModelListFlowTests.testInstructionsResetAndSave` had the old path (Models is now a level deeper) and passes after a test fix; `testDragARowToTheTop` failed once with four clones running and passed unchanged on one simulator.
+- **Screenshots** (fake engine): `design/glass-shots/G1/`.
+- **Seen, left for a design decision**: on the Name sheet's first detent (540 pt) the keyboard covers the lower half of "Not now / More options", and the subtitle sits right under the grabber; in the People filter "Shared With You" is drawn smaller than the other two.
+- **Not run**: any Mac UI test or Mac launch, so nothing of the Mac app has been seen. Selection against double-click-to-play in `TurnRow` compiles with both; whether they work together is not known.
 
 ## What was built (by workstream)
 
@@ -30,7 +39,7 @@ Split out of `redesign-status.md` on 2026-12-19 (that file was at its size limit
 
 Each rule file above lists its own ("Not built", "Left out"). The larger ones: the window's traffic lights inside the sidebar, search chips inside the field, the space page in the detail pane (`mac-shell-glass.md`); the record key's white square while recording, the waveform meters (`recording-in-place.md`); a separate "Ask to stop when the call ends" switch, Always-on's "While it’s on" card in Settings (`settings-glass.md`); the floating pending-request card, the iPhone Always-on page's extra rows (`settings-sections-glass.md`); menu commands with no call behind them, such as Delete Recording…, Share…, Change Speaker… and invented keys (`mac-menus.md`); the wash behind the iPhone's tab roots, P-Home's "All ⌄" title menu (`iphone-glass.md`); Undo on the naming toast (no store path; `naming-coach.md`).
 
-## UI tests (W12; edited by reading the views and id files, never compiled or run)
+## UI tests (W12; edited by reading the views and id files; both bundles compile, only the iPhone classes in "Gate G1" have run)
 
 New files are picked up by `project.yml`'s folder sources (`UITests/Mac`, `UITests/iPhone`, `UITests/Shared`) at the next `xcodegen generate`.
 
@@ -55,6 +64,6 @@ New files are picked up by `project.yml`'s folder sources (`UITests/Mac`, `UITes
 
 ## Not yet verified
 
-- Everything. Nothing compiled, no test of any kind has run, no screen has been seen. Each rule file above names what it is least sure of.
+- Everything on the Mac beyond compiling, the iPhone UI classes not in "Gate G1", the full `swift test`, real devices and real iCloud. Each rule file above names what it is least sure of.
 - Never launch this build's Debug Mac app without `-useFakeEngine` (CLAUDE.md's hard rule; the UI tests' launcher always passes it).
 - The numbers in `redesign-status.md` and CLAUDE.md "Not yet verified" predate this build and do not cover it.
