@@ -25,7 +25,7 @@ struct NewContactForm: View {
     private enum Field: Hashable { case given, family, company, phone, email }
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField(NewContactCopy.givenName, text: $draft.givenName)
@@ -85,19 +85,15 @@ struct NewContactForm: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(NewContactCopy.title)
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(NewContactCopy.cancel) { dismiss() }
-                        .accessibilityIdentifier(AX.Contacts.NewContact.cancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(NewContactCopy.save, action: save)
-                        .disabled(isSaving || (triedSave && !draft.canSave))
-                        .accessibilityIdentifier(AX.Contacts.NewContact.save)
-                }
-            }
+            // The sheets' shared title and buttons (`sheetChrome`, with the Spaces sheets).
+            .sheetChrome(title: NewContactCopy.title,
+                         cancel: SheetChromeAction(title: NewContactCopy.cancel, id: AX.Contacts.NewContact.cancel) {
+                             dismiss()
+                         },
+                         confirm: SheetChromeAction(title: NewContactCopy.save, id: AX.Contacts.NewContact.save,
+                                                    isEnabled: !(isSaving || (triedSave && !draft.canSave))) {
+                             save()
+                         })
             .macSheetIdentifier(AX.Contacts.NewContact.sheet)
             .alert(ContactCopy.deniedTitle, isPresented: $deniedShown) {
                 Button(ContactCopy.openSettings) { openURL(Platform.contactsSettingsURL) }

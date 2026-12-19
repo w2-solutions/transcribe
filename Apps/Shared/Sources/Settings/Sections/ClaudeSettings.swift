@@ -16,7 +16,7 @@ struct ProvidersCard: View {
     @State private var confirmingRemove = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             ListCard {
                 ForEach(model.providers) { provider in
                     if provider.kind == .anthropic {
@@ -74,7 +74,7 @@ struct SmallJobsCard: View {
 
     var body: some View {
         let hasKey = model.claudeKey?.hasKey == true
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             ListCard {
                 Menu {
                     option(AppSettings.smallJobsAuto, title: SummaryCopy.smallJobsAuto)

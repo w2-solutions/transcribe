@@ -119,7 +119,7 @@ struct RecordingView: View {
     private var content: some View {
         VStack(spacing: 0) {
             topRow
-                .padding(.horizontal, RecordingLayout.sideInset)
+                .padding(.horizontal, topRowInset)
             if showsSource {
                 sourceBlock
                     .padding(.horizontal, RecordingLayout.textInset)
@@ -155,7 +155,7 @@ struct RecordingView: View {
                     .accessibilityIdentifier(AX.RecordingPane.showInApp)
             }
         }
-        .padding(.top, RecordingLayout.topInset)
+        .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(.container, edges: .bottom)
         .background(RecordingDarkPalette.background.ignoresSafeArea())
@@ -173,6 +173,24 @@ struct RecordingView: View {
         .leading
         #else
         .center
+        #endif
+    }
+
+    /// The top row's side inset: the pane's own (board M-Recording), else the window's.
+    private var topRowInset: CGFloat {
+        #if os(macOS)
+        placement == .pane ? RecordingLayout.paneSideInset : RecordingLayout.sideInset
+        #else
+        RecordingLayout.sideInset
+        #endif
+    }
+
+    /// The gap above the top row: the pane's own (board M-Recording), else the window's.
+    private var topInset: CGFloat {
+        #if os(macOS)
+        placement == .pane ? RecordingLayout.paneTopInset : RecordingLayout.topInset
+        #else
+        RecordingLayout.topInset
         #endif
     }
 
@@ -209,7 +227,11 @@ struct RecordingView: View {
                         .accessibilityValue(chatIsOpen ? "open" : "closed")
                         .accessibilityIdentifier(AX.RecordingPane.chat)
                 }
-                RecordingStatusCapsule()
+                // A small window keeps the dot and the time rather than "Re… …".
+                ViewThatFits(in: .horizontal) {
+                    RecordingStatusCapsule()
+                    RecordingStatusCapsule(showsTitle: false)
+                }
                 Spacer(minLength: 8)
                 RecordingMoreMenu(isStopping: isStopping, showsTags: $showsTags, isConfirmingDiscard: $isConfirmingDiscard)
             }
@@ -236,9 +258,11 @@ struct RecordingView: View {
                 .accessibilityIdentifier(AX.Recording.source)
             if recorder.sources == .both {
                 VStack(spacing: 8) {
-                    SourceMeterRow(caption: RecordingSourceCopy.micMeterCaption, stream: .microphone,
+                    SourceMeterRow(caption: RecordingSourceCopy.micMeterCaption,
+                                   symbol: RecordingSourceCopy.symbol(.microphone), stream: .microphone,
                                    id: AX.Recording.levelMeterMic)
-                    SourceMeterRow(caption: RecordingSourceCopy.macAudioMeterCaption, stream: .macAudio,
+                    SourceMeterRow(caption: RecordingSourceCopy.macAudioMeterCaption,
+                                   symbol: RecordingSourceCopy.symbol(.macAudio), stream: .macAudio,
                                    id: AX.Recording.levelMeterMacAudio)
                 }
                 HeadphonesHint(playsThroughSpeakers: playsThroughSpeakers)
@@ -273,7 +297,8 @@ struct RecordingView: View {
                 LinkButton(RecordingSourceCopy.openPrivacySettings, font: DS.Typo.meta.weight(.semibold)) {
                     openURL(Platform.macAudioSettingsURL)
                 }
-                .padding(.leading, 18)
+                // Under the note's words: past its symbol's column and the gap.
+                .padding(.leading, RecordingLayout.hintIcon + 6)
                 .accessibilityIdentifier(AX.Recording.macAudioNoteOpenSettings)
             }
         }
@@ -461,16 +486,19 @@ private struct OptionalID: ViewModifier {
 /// The centre capsule: the red dot (pulsing while live), "Recording" (or "Paused", …) and the elapsed time. A view of
 /// its own, so only it is rebuilt with every tick of the elapsed time.
 private struct RecordingStatusCapsule: View {
+    var showsTitle = true
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
         let recorder = env.recorder
         HStack(spacing: 6) {
             PulsingRecordDot(isPulsing: RecordingStatus.isLive(recorder.state))
-            Text(RecordingStatus.title(recorder.state, sources: recorder.sources))
-                .recordingFont(15, mac: 13, weight: .semibold, relativeTo: .subheadline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            if showsTitle {
+                Text(RecordingStatus.title(recorder.state, sources: recorder.sources))
+                    .recordingFont(15, mac: 13, weight: .semibold, relativeTo: .subheadline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Text(DisplayFormat.duration(recorder.elapsed))
                 .recordingFont(15, mac: 13, weight: .medium, relativeTo: .subheadline)
                 .monospacedDigit()
@@ -480,7 +508,7 @@ private struct RecordingStatusCapsule: View {
         .foregroundStyle(RecordingDarkPalette.text)
         .padding(.leading, 10)
         .padding(.trailing, 14)
-        .frame(minHeight: 36)
+        .frame(minHeight: RecordingLayout.statusHeight)
         .background(Capsule().fill(RecordingDarkPalette.chipFill))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(RecordingStatus.accessibilityLabel(recorder.state, elapsed: recorder.elapsed, sources: recorder.sources))
@@ -488,11 +516,13 @@ private struct RecordingStatusCapsule: View {
     }
 }
 
-/// One captioned meter of a Both recording: "Microphone" or "Mac audio" and 16 segments (R-Mac-Recording). Only this
-/// view reads its 20 Hz levels.
+/// One captioned meter of a Both recording: its source's symbol, "Microphone" or "Mac audio" and 16 segments
+/// (R-Mac-Recording; the symbol from board M-Recording, in the hints' symbol column so every row's words start on one
+/// line). Only this view reads its 20 Hz levels.
 private struct SourceMeterRow: View {
     enum Stream { case microphone, macAudio }
     let caption: String
+    let symbol: String
     let stream: Stream
     let id: String
     @Environment(AppEnvironment.self) private var env
@@ -500,10 +530,15 @@ private struct SourceMeterRow: View {
     var body: some View {
         let levels = stream == .microphone ? env.recorder.levels : env.recorder.systemLevels
         HStack(spacing: 10) {
-            Text(caption)
-                .recordingFont(12, mac: 12, relativeTo: .caption)
-                .foregroundStyle(RecordingDarkPalette.secondaryText)
-                .frame(width: 76, alignment: .leading)
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: RecordingLayout.hintIcon)
+                Text(caption)
+                    .recordingFont(12, mac: 12, relativeTo: .caption)
+                    .frame(width: 76, alignment: .leading)
+            }
+            .foregroundStyle(RecordingDarkPalette.secondaryText)
             SegmentMeter(lit: RecordingScreen.litSegments(Array(levels.suffix(3))))
                 .frame(maxWidth: .infinity)
         }
@@ -547,12 +582,14 @@ private struct HeadphonesHint: View {
     }
 }
 
-/// Icon then text with a fixed gap, centred vertically (hint rows).
+/// Icon then text with a fixed gap, centred vertically (hint rows). The icon is centred in a column of one width
+/// (`RecordingLayout.hintIcon`), so the words of the hints and of the meter captions start on one line.
 private struct HintLabelStyle: LabelStyle {
     var spacing: CGFloat = 8
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: spacing) {
             configuration.icon
+                .frame(width: RecordingLayout.hintIcon)
             configuration.title
         }
     }

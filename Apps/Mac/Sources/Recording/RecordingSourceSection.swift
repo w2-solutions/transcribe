@@ -33,6 +33,8 @@ struct RecordingSourceSection: View {
                         card(source, isOn: source == current)
                     }
                 }
+                // As tall as the tallest card, which the others fill, at any window width.
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .surfaceCard(radius: 12)
@@ -75,7 +77,7 @@ struct RecordingSourceSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(10)
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 64, maxHeight: .infinity, alignment: .topLeading)
             .background { shape.fill(isOn ? DS.Colour.accentFill : DS.Colour.surface) }
             .overlay { shape.strokeBorder(isOn ? DS.Colour.accent : DS.Colour.divider, lineWidth: isOn ? 2 : 1) }
             .contentShape(shape)

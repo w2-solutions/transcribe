@@ -5,7 +5,7 @@ import SwiftUI
 /// [Record]"). A PLAIN row for a `ListCard` (which pads it and draws the dividers); not glass, not a button.
 ///
 /// Mac: a 28 pt tinted tile, the title (13 pt semibold, with `detail` under it in 12 pt secondary) in a 200 pt
-/// column, then the state as a `StatusDotLabel`, the key cap and the action at the right; 44 pt high. iPhone: a 30 pt
+/// column, then the state as a `StatusDotLabel`, the key cap and the action at the right; 40 pt high. iPhone: a 30 pt
 /// tile, the title (16 pt medium) with the detail and the state under it, the key cap left out, the action at the
 /// right; 52 pt or taller.
 ///
@@ -89,7 +89,9 @@ public struct CapabilityRow<Action: View>: View {
             .frame(minWidth: detail == nil ? Self.titleColumn : nil,
                    maxWidth: detail == nil ? Self.titleColumn : .infinity, alignment: .leading)
             StatusDotLabel(state, tone: tone)
-                .frame(maxWidth: detail == nil ? .infinity : 170, alignment: detail == nil ? .leading : .trailing)
+                // One line beside a sentence: the sentence gives way, not the state.
+                .fixedSize(horizontal: detail != nil, vertical: false)
+                .frame(maxWidth: detail == nil ? .infinity : nil, alignment: .leading)
             if let keyCap {
                 KeyCap(keyCap)
             }

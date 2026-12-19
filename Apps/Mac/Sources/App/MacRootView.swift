@@ -64,7 +64,7 @@ struct MacRootView: View {
         .sheet(item: $router.sheet) { sheet in
             switch sheet {
             case .nameSpeaker(let ctx):
-                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 440, minHeight: 610)
+                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 440, minHeight: 540)
             }
         }
         // Outside the sheet, so the Undo toast outlives the Name sheet's close (`people.md`, tranche 2.5).

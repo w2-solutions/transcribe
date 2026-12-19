@@ -28,6 +28,7 @@ struct MacFirstLaunchPane: View {
     @Query(Self.oneRecording) private var anyRecording: [Recording]
     @State private var isDropTargeted = false
     @State private var importError: String?
+    @FocusState private var paneFocused: Bool
 
     private static var oneRecording: FetchDescriptor<Recording> {
         var d = FetchDescriptor<Recording>()
@@ -59,6 +60,17 @@ struct MacFirstLaunchPane: View {
             .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .focusable()
+        .focused($paneFocused)
+        .focusEffectDisabled()
+        // With no list beside it (an empty library) the window opened with the keyboard in the search field, ringed in
+        // the accent over a pane whose one action is Record: the pane takes it just after, as the list does when there
+        // is one (`MacTimelineColumn`).
+        .task {
+            guard anyRecording.isEmpty, env.sharedWithMe?.hasSenders != true else { return }
+            try? await Task.sleep(for: .milliseconds(100))
+            if !Task.isCancelled { paneFocused = true }
+        }
         .paneSurface(radius: MacHomeMetrics.paneRadius)
         .overlay {
             if isDropTargeted {
@@ -151,10 +163,10 @@ struct MacFirstLaunchPane: View {
         let blocked = starter.isBlockedByDictation
         return VStack(spacing: 12) {
             HStack(spacing: 12) {
-                RecordCapsule(title: RecordMenuModel.buttonTitle,
-                              isEnabled: !blocked && !starter.isStarting && !env.recorder.isActive,
-                              buttonID: AX.MacHome.newRecording,
-                              action: { starter.start(origin: .recordControl) })
+                // The same key as the top bar's, so the first thing pressed is the one to look for afterwards.
+                RecordKey(mode: blocked || env.recorder.isActive ? .disabled : starter.isStarting ? .starting : .idle,
+                          size: .compact, levels: nil, label: RecordMenuModel.buttonTitle,
+                          buttonAccessibilityID: AX.MacHome.newRecording) { starter.start(origin: .recordControl) }
                     .help(blocked ? RecordingSourceCopy.recordDisabledWhileDictating
                                   : RecordingSourceCopy.recordHelp(source))
                 if env.macAudioAvailable {

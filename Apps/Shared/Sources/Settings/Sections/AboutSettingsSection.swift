@@ -115,14 +115,15 @@ struct AboutSettingsSection: View {
     }
 }
 
-/// The closing line of Settings: "All audio is processed on this device." (`settings.footer`).
+/// The closing line of Settings: "All audio is processed on this device." (`settings.footer`), set as the footnotes
+/// are (13 pt on the iPhone, 12 on the Mac, where the text style alone is 10).
 struct SettingsFooter: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "lock").font(.system(size: 12, weight: .semibold))
             Text("All audio is processed on this device.")
         }
-        .font(DS.Typo.meta)
+        .modifier(SettingsListSubtitleFont())
         .foregroundStyle(DS.Colour.secondary)
         .frame(maxWidth: .infinity)
         .padding(.top, 16)

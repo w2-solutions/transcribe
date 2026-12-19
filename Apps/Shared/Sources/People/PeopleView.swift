@@ -255,10 +255,13 @@ struct PeopleView: View {
                     ListFootnote(PeopleScreen.discardHint(platform: .current, ordinal: content.unnamed.first?.ordinal),
                                  id: AX.People.discardHint)
                     Button { env.settings.discardHintSeen = true } label: {
+                        // On the hint's first line and the headings' trailing edge, in a full touch target.
                         Image(systemName: "xmark")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(DS.Colour.secondary)
-                            .frame(width: DS.Space.hit, height: 32)
+                            .padding(.top, 4)
+                            .padding(.trailing, 4)
+                            .frame(width: DS.Space.hit, height: DS.Space.hit, alignment: .topTrailing)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -267,6 +270,7 @@ struct PeopleView: View {
                 }
                 .textCase(nil)
                 .padding(.top, 6)
+                .modifier(PeopleFooterStyle())
             }
         }
     }
@@ -507,6 +511,7 @@ struct PeopleView: View {
                 .accessibilityIdentifier(AX.People.speakerSettings)
         }
         .padding(.bottom, 24)
+        .modifier(PeopleFooterStyle())
     }
 }
 
@@ -599,6 +604,16 @@ private struct PeopleHeaderStyle: ViewModifier {
     }
 }
 
+/// A footnote under a card: on the headings' text edge (the footnote pads itself 4 pt, as a heading does), not the
+/// system's deeper footer inset, which put it 16 pt to the right of the headings.
+private struct PeopleFooterStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .textCase(nil)
+            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+    }
+}
+
 /// Inset grouped cards 10 pt apart on the iPhone; the Mac's plain inset list.
 private struct PeopleListStyle: ViewModifier {
     func body(content: Content) -> some View {
@@ -606,6 +621,9 @@ private struct PeopleListStyle: ViewModifier {
         content
             .listStyle(.insetGrouped)
             .listSectionSpacing(10)
+            // The first card sits as far under the filter (or the title) as the filter sits under the title, not
+            // under the grouped list's own 35 pt top margin.
+            .contentMargins(.top, 8, for: .scrollContent)
         #else
         content
             .listStyle(.inset)

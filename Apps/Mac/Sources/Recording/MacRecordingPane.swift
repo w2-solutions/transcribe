@@ -88,6 +88,13 @@ struct MacRecordingPane: View {
                       chatIsOpen: showsChat)
             .environment(\.recordingFinished, { id in finished(id) })
             .clipShape(RoundedRectangle(cornerRadius: MacRecordingPaneMetrics.radius, style: .continuous))
+            // The other panes' hairline (`paneSurface`): in dark mode the ink surface is close to the window's own
+            // ground, and without it the pane has no edge.
+            .overlay {
+                RoundedRectangle(cornerRadius: MacRecordingPaneMetrics.radius, style: .continuous)
+                    .strokeBorder(DS.Colour.divider, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
     }
 
     private func chatColumn(_ session: LiveChatSession) -> some View {

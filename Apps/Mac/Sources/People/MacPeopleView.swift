@@ -6,10 +6,12 @@ import TranscribeKit
 
 /// People on the Mac (redesign of 2026-12-16; glass build of 2026-12-19, board M-People; `people.md` "Mac People" and
 /// `iphone-glass.md` "Mac People"), shown by `MacHomeView` under its top bar when People is chosen. A left column on
-/// the window's wash: the space switcher, the Everyone | Sharing With | Shared With You control while someone is
-/// shared with, "Needs a name · 3" on a white card, "People", "Sharing With" and "Shared With You", with the Discard
-/// toast at the foot. A right pane (the kit's plain pane, radius 18): the selected voice's `PersonView`, an unnamed
-/// voice's actions (`MacUnnamedVoicePane`), or a person you share with (`SharePersonDetailView`, Settings' page).
+/// the window's wash, on the timeline's edges (`MacPeopleMetrics`): the space switcher, the Everyone | Sharing With |
+/// Shared With You control while someone is shared with, "Needs a name · 3", "People", "Sharing With" and "Shared
+/// With You" under the timeline's capitals headings, the rows straight on the wash (board M-People draws no card),
+/// with the Discard toast at the foot. A right pane (the kit's plain pane, radius 18): the selected voice's
+/// `PersonView`, an unnamed voice's actions (`MacUnnamedVoicePane`), or a person you share with
+/// (`SharePersonDetailView`, Settings' page).
 ///
 /// Naming in the list: the selected unnamed row holds a field; Return in it names the voice through the Name sheet's
 /// own model (`NameSpeakerModel.save`, the store's `nameSpeaker`) and shows the naming payoff toast. A suggested
@@ -93,7 +95,7 @@ struct MacPeopleView: View {
 
         HStack(spacing: 0) {
             leftColumn(content, inputs: inputs, rows: rows)
-                .frame(width: MacListDivider.width(env: env, available: available))
+                .frame(width: MacPeopleMetrics.listWidth(env: env, available: available))
             MacListDivider(available: available)
             // Under the top bar's strip, with the window's gap at the trailing and bottom edges, as the home's
             // detail pane; the window's wash (`MacHomeView`) shows round it and behind the list.
@@ -156,15 +158,15 @@ struct MacPeopleView: View {
                         // old Voices list at the swap, 2026-12-16).
                         if PeopleSyncBanners.shows(profiles: profiles, env: env) {
                             PeopleSyncBanners(profiles: profiles)
+                                .padding(.horizontal, MacPeopleMetrics.controlInset)
                         }
                         if PeopleFilter.isOffered(content) {
                             PeopleFilterControl(selection: $filter)
-                                .padding(.trailing, 4)
+                                .padding(.horizontal, MacPeopleMetrics.controlInset)
                         }
                         list(content, inputs: inputs, rows: rows)
                     }
-                    .padding(.leading, 16)
-                    .padding(.trailing, 12)
+                    .padding(.horizontal, MacPeopleMetrics.listInset)
                     .padding(.bottom, 16)
                 }
                 .focusable()
@@ -195,11 +197,15 @@ struct MacPeopleView: View {
     private func list(_ content: PeopleListModel.Content, inputs: Inputs, rows: [MacPeopleItem]) -> some View {
         let now = env.clock.now
         let shown = filter.resolved(for: content)
+        // Which headings show, for the first one's smaller gap.
+        let hasUnnamed = shown.showsUnnamed && content.unnamedTotal > 0
+        let hasPeople = shown.showsPeople && !content.voices.isEmpty
+        let hasSharingWith = shown.showsSharingWith && !content.sharingWith.isEmpty
         VStack(alignment: .leading, spacing: 2) {
-            if shown.showsUnnamed, content.unnamedTotal > 0 {
+            if hasUnnamed {
                 VStack(alignment: .leading, spacing: 0) {
                     MacPeopleHeading(title: PeopleFilter.needsNameHeading(content.unnamedTotal), trailing: nil,
-                                     id: AX.People.unnamed)
+                                     id: AX.People.unnamed, isFirst: true)
                     ForEach(Array(content.unnamed.enumerated()), id: \.element.id) { i, voice in
                         let item = MacPeopleItem(voice)
                         let recording = heardIn(voice)
@@ -220,41 +226,37 @@ struct MacPeopleView: View {
                                       onAnswer: { answer(voice, $0) })
                             .id(item)
                         if selected == item {
+                            // On the headings' edge, clear of the chosen row's outline (board M-People).
                             Text("Return names this voice and labels every turn.")
                                 .font(.system(size: 11))
                                 .foregroundStyle(DS.Colour.secondary)
-                                .padding(.leading, 44)
-                                .padding(.trailing, 10)
-                                .padding(.bottom, 4)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, MacPeopleMetrics.rowInset)
+                                .padding(.top, 4)
+                                .padding(.bottom, 6)
                                 .accessibilityIdentifier(AX.People.unnamedFieldNote)
                                 .staticTextOnMac()
                         }
                     }
                     if content.showsShowAll {
-                        Button(content.showAllTitle) { showAllUnnamed = true }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(DS.Colour.accentText)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .accessibilityIdentifier(AX.People.unnamedShowAll)
+                        Button { showAllUnnamed = true } label: {
+                            Text(content.showAllTitle)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DS.Colour.accentText)
+                                .padding(.horizontal, MacPeopleMetrics.rowInset)
+                                .frame(minHeight: MacPeopleMetrics.pillHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(AX.People.unnamedShowAll)
                     }
                 }
-                .padding(.horizontal, 4)
-                .padding(.top, 4)
-                .padding(.bottom, 6)
-                .background {
-                    RoundedRectangle(cornerRadius: MacPeopleMetrics.cardRadius, style: .continuous)
-                        .fill(DS.Colour.surface)
-                        .shadow(color: DS.Colour.shadow.opacity(0.06), radius: 5, x: 0, y: 2)
-                }
-                .padding(.trailing, 4)
                 .accessibilityElement(children: .contain)
             }
 
-            if shown.showsPeople, !content.voices.isEmpty {
+            if hasPeople {
                 MacPeopleHeading(title: "People", trailing: PeopleFilter.peopleCount(content.voices.count),
-                                 id: AX.People.voices)
+                                 id: AX.People.voices, isFirst: !hasUnnamed)
                 ForEach(Array(content.voices.enumerated()), id: \.element.id) { i, person in
                     let item = MacPeopleItem.person(person.id)
                     MacVoiceRow(person: person, index: i, isSelected: selected == item,
@@ -263,8 +265,9 @@ struct MacPeopleView: View {
                 }
             }
 
-            if shown.showsSharingWith, !content.sharingWith.isEmpty {
-                MacPeopleHeading(title: "Sharing With", trailing: nil, id: AX.People.sharingWithHeading)
+            if hasSharingWith {
+                MacPeopleHeading(title: "Sharing With", trailing: nil, id: AX.People.sharingWithHeading,
+                                 isFirst: !hasUnnamed && !hasPeople)
                 ForEach(Array(content.sharingWith.enumerated()), id: \.element.id) { i, person in
                     let item = MacPeopleItem.sharingWith(person.id)
                     MacPeopleLinkRow(initial: person.initial, title: person.label, subtitle: person.subtitle,
@@ -275,7 +278,8 @@ struct MacPeopleView: View {
             }
 
             if shown.showsSharedWithYou, !content.sharedWithYou.isEmpty {
-                MacPeopleHeading(title: "Shared With You", trailing: nil, id: AX.People.sharedWithYouHeading)
+                MacPeopleHeading(title: "Shared With You", trailing: nil, id: AX.People.sharedWithYouHeading,
+                                 isFirst: !hasUnnamed && !hasPeople && !hasSharingWith)
                 ForEach(Array(content.sharedWithYou.enumerated()), id: \.element.id) { i, sender in
                     MacPeopleLinkRow(initial: sender.initial, title: sender.name, subtitle: sender.subtitle,
                                      status: nil, isSelected: false, id: AX.People.sharedWithYou(i)) {
@@ -289,7 +293,7 @@ struct MacPeopleView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, MacPeopleMetrics.rowInset)
                     .padding(.top, 12)
                     .accessibilityIdentifier(AX.People.filterEmpty)
                     .staticTextOnMac()
@@ -301,7 +305,7 @@ struct MacPeopleView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, MacPeopleMetrics.rowInset)
                     .padding(.top, 12)
                     .accessibilityIdentifier(AX.People.empty)
                     .staticTextOnMac()

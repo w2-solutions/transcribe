@@ -142,6 +142,8 @@ struct MacSettingsCallsPane: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, SettingsListMetrics.verticalPadding + 2)
+                // As tall as every other card's rows (40), the text on the row's middle.
+                .frame(minHeight: SettingsListMetrics.minHeight)
             }
         }
     }

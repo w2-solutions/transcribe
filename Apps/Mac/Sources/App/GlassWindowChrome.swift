@@ -8,8 +8,9 @@ import SwiftUI
 /// An empty unified toolbar is what moves the three buttons: AppKit then centres them in a 52 pt strip
 /// (`GlassMetrics.topBarHeight`), on one line with the top bar, instead of in the window's corner.
 struct GlassWindowChrome: ViewModifier {
-    /// The room the three buttons take from the window's leading edge; what starts there leaves it free.
-    static let buttonsWidth: CGFloat = 86
+    /// The room the three buttons take from the window's leading edge; what starts there leaves it free. The zoom
+    /// button ends 79 pt in, and the top bar's first control keeps 12 pt from it, as it does from the sidebar's edge.
+    static let buttonsWidth: CGFloat = 91
 
     func body(content: Content) -> some View {
         content

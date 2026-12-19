@@ -107,7 +107,7 @@ public struct PlayerBar: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 16)
         #else
         .padding(.leading, 8)
         .padding(.trailing, 12)

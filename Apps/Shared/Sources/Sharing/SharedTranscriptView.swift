@@ -330,20 +330,23 @@ struct SharedTranscriptView: View {
     }
 
     #if os(macOS)
-    /// The title, "From Sam · …" and the speakers: they stay while the transcript scrolls, as on the user's own.
+    /// The title, "From Sam · …" and the speakers: they stay while the transcript scrolls, as on the user's own, in
+    /// the same type as the user's own (`TranscriptHeadline`: 22 pt bold over the subtitle's size; the text styles
+    /// used before drew 17 pt and 10 pt on the Mac).
     @ViewBuilder
     private func pinnedLines(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String,
                              hasTranscript: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(Self.title(copy))
-                .font(DS.Typo.panelTitle)
+                .scaledFont(size: 22, weight: .bold, relativeTo: .title2)
                 .foregroundStyle(DS.Colour.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier(AX.SharedTranscript.title)
                 .staticTextOnMac()
             Text(Self.fromLine(copy, sender: sender))
-                .font(DS.Typo.meta)
+                .font(DS.Typo.subheadline)
+                .monospacedDigit()
                 .foregroundStyle(DS.Colour.secondary)
                 .accessibilityIdentifier(AX.SharedTranscript.from)
                 .staticTextOnMac()
@@ -474,7 +477,7 @@ struct SharedTranscriptView: View {
         return TranscriptInspectorView(
             tab: Binding(get: { inspector.wrappedValue.tab }, set: { inspector.wrappedValue.tab = $0 }),
             tabs: tabs,
-            summary: { SharedSummarySection(copy: copy, senderName: sender, onChat: nil) },
+            summary: { SharedSummarySection(copy: copy, senderName: sender, onChat: nil, fillsTab: true) },
             info: { EmptyView() },
             chat: {
                 if let chat {

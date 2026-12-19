@@ -136,8 +136,12 @@ struct NamingCoachCard: View {
         VStack(alignment: .leading, spacing: 8) {
             titleBlock
                 .padding(.bottom, 2)
-            ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
-                macRow(candidate, index: index, candidates: candidates)
+            // A grid, so the chips, the talk times and the fields each start on one line whatever a row's chip and
+            // time measure (board M-Naming-First).
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
+                    macRow(candidate, index: index, candidates: candidates)
+                }
             }
             if let error {
                 Text(error)
@@ -162,7 +166,7 @@ struct NamingCoachCard: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DS.Colour.accentText)
                         .padding(.horizontal, 8)
-                        .frame(minHeight: 24)
+                        .frame(minHeight: Self.macRowHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -177,9 +181,13 @@ struct NamingCoachCard: View {
         }
     }
 
+    /// A row's height: the play disc's, the field's and Not Now's (the Mac's 28 pt pointer target; board
+    /// M-Naming-First).
+    private static let macRowHeight: CGFloat = 28
+
     private func macRow(_ candidate: NamingCoach.Candidate, index: Int,
                         candidates: [NamingCoach.Candidate]) -> some View {
-        HStack(spacing: 10) {
+        GridRow(alignment: .center) {
             macPlayDisc(candidate, index: index)
             SpeakerChip(name: candidate.name, slot: candidate.slot, style: .unnamed, size: .compact)
             Text(DisplayFormat.duration(candidate.totalSeconds))
@@ -196,7 +204,7 @@ struct NamingCoachCard: View {
                 .focused($focused, equals: candidate.key)
                 .onSubmit { saveAll(candidates) }
                 .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 28)
+                .frame(maxWidth: .infinity, minHeight: Self.macRowHeight)
                 .background {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.surface)
                 }
@@ -219,10 +227,10 @@ struct NamingCoachCard: View {
             Button { toggle(clip) } label: {
                 Circle()
                     .fill(isPlaying ? DS.Colour.accent : DS.Colour.surface)
-                    .frame(width: 24, height: 24)
+                    .frame(width: Self.macRowHeight, height: Self.macRowHeight)
                     .overlay {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(isPlaying ? DS.Colour.onAccent : DS.Colour.accent)
                     }
                     .contentShape(Circle())
@@ -232,7 +240,7 @@ struct NamingCoachCard: View {
             .accessibilityIdentifier(AX.NamingCoach.clip(index))
         } else {
             Color.clear
-                .frame(width: 24, height: 24)
+                .frame(width: Self.macRowHeight, height: Self.macRowHeight)
                 .accessibilityHidden(true)
         }
     }

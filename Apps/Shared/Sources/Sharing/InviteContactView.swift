@@ -55,7 +55,44 @@ struct InviteContactView: View {
 
     // MARK: Header
 
-    private var header: some View {
+    /// The Mac's sheets start their title at the cards' left edge (`MacSheetTitle`), after Back; Cancel is in the foot.
+    @ViewBuilder private var header: some View {
+        #if os(macOS)
+        HStack(spacing: 2) {
+            if leading == .back {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DS.Colour.secondary)
+                        .frame(width: SheetChromeMetrics.backButton, height: SheetChromeMetrics.backButton)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .padding(.leading, -10)
+                .help(SharingCopy.inviteBack)
+                .accessibilityLabel(SharingCopy.inviteBack)
+                .disabled(model?.phase == .sending)
+                .accessibilityIdentifier(AX.Invite.back)
+            }
+            Text(model?.title ?? "")
+                .font(SheetChromeMetrics.titleFont)
+                .foregroundStyle(DS.Colour.ink)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(AX.Invite.title)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: SheetChromeMetrics.backButton)
+        .padding(.horizontal, ShareSheetMetrics.inset)
+        .padding(.top, SheetChromeMetrics.inset - 4)
+        .padding(.bottom, SheetChromeMetrics.titleBottom)
+        #else
+        centredHeader
+        #endif
+    }
+
+    private var centredHeader: some View {
         ZStack {
             Text(model?.title ?? "")
                 .font(.headline)
@@ -183,19 +220,28 @@ struct InviteContactView: View {
         } else {
             ListCard {
                 HStack(spacing: ShareSheetMetrics.gap) {
-                    Text(SharingCopy.inviteSeesYouAs(model.personLabel))
-                        .font(.callout).foregroundStyle(DS.Colour.secondary)
-                    Text(model.senderName)
-                        .font(.callout.weight(.medium)).foregroundStyle(DS.Colour.ink).lineLimit(1)
+                    // One phrase on one baseline, a word space apart ("Karan sees you as Liam"), not two columns; a
+                    // long name is the part that is cut.
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(SharingCopy.inviteSeesYouAs(model.personLabel))
+                            .font(.callout).foregroundStyle(DS.Colour.secondary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        Text(model.senderName)
+                            .font(.callout.weight(.medium)).foregroundStyle(DS.Colour.ink).lineLimit(1)
+                    }
                     Spacer(minLength: 0)
-                    Button(SharingCopy.inviteChangeName) { editsSender = true }
-                        .buttonStyle(.plain)
-                        .font(.callout)
-                        .foregroundStyle(DS.Colour.accentText)
-                        .frame(minHeight: ShareSheetMetrics.rowHeight)
-                        .contentShape(Rectangle())
-                        .disabled(model.isLocked)
-                        .accessibilityIdentifier(AX.Invite.changeSenderName)
+                    // The whole row's height and a full-width target are the button's, not only its word.
+                    Button { editsSender = true } label: {
+                        Text(SharingCopy.inviteChangeName)
+                            .font(.callout)
+                            .foregroundStyle(DS.Colour.accentText)
+                            .frame(minWidth: DS.Space.hit, minHeight: ShareSheetMetrics.rowHeight, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isLocked)
+                    .accessibilityIdentifier(AX.Invite.changeSenderName)
                 }
                 .frame(minHeight: ShareSheetMetrics.rowHeight)
             }
@@ -275,6 +321,52 @@ struct InviteContactView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier(AX.Invite.progress)
             }
+            #if os(macOS)
+            macButtons
+            #else
+            phoneButtons
+            #endif
+        }
+        .padding(.horizontal, ShareSheetMetrics.inset)
+        .padding(.top, 8)
+        .padding(.bottom, Self.footInset)
+        .background(DS.Colour.ground)
+    }
+
+    #if os(macOS)
+    private static let footInset: CGFloat = SheetChromeMetrics.inset
+
+    /// The Mac sheets' button row: pills at the bottom right, Send the one accent action.
+    private var macButtons: some View {
+        let title = model?.buttonTitle ?? SharingCopy.inviteSend(.messages)
+        let enabled = model?.isSendEnabled ?? false
+        return HStack(spacing: SheetChromeMetrics.buttonGap) {
+            if leading == .cancel {
+                Button(SharingCopy.cancel, action: onBack)
+                    .buttonStyle(PillButtonStyle(.neutral))
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(model?.phase == .sending)
+                    .accessibilityIdentifier(AX.Invite.back)
+            }
+            Spacer(minLength: 0)
+            Button(SharingCopy.inviteCopyLink) { send(copyOnly: true) }
+                .buttonStyle(PillButtonStyle(.neutral))
+                .disabled(!enabled)
+                .accessibilityIdentifier(AX.Invite.copyLink)
+            Button(title) { send(copyOnly: false) }
+                .buttonStyle(PillButtonStyle(.primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(!enabled)
+                .accessibilityLabel(title)
+                .accessibilityValue(title)
+                .accessibilityIdentifier(AX.Invite.send)
+        }
+        .padding(.top, 4)
+    }
+    #else
+    private static let footInset: CGFloat = 12
+
+    @ViewBuilder private var phoneButtons: some View {
             let title = model?.buttonTitle ?? SharingCopy.inviteSend(.messages)
             let enabled = model?.isSendEnabled ?? false
             Button { send(copyOnly: false) } label: {
@@ -301,12 +393,8 @@ struct InviteContactView: View {
                 .frame(minHeight: DS.Space.hit)
                 .disabled(!enabled)
                 .accessibilityIdentifier(AX.Invite.copyLink)
-        }
-        .padding(.horizontal, ShareSheetMetrics.inset)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
-        .background(DS.Colour.ground)
     }
+    #endif
 
     private var levelBinding: Binding<Int> {
         Binding(get: { model.map { ShareSheetModel.levelOptions.firstIndex(of: $0.level) ?? 1 } ?? 1 },
@@ -478,7 +566,7 @@ private struct InviteContactSheet: ViewModifier {
                                   request = nil
                                   onDone(toast)
                               })
-            .sheetSizing(minWidth: 440, minHeight: 600)
+            .sheetSizing(minWidth: 440, minHeight: 500)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }

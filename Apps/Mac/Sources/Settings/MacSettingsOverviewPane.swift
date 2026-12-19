@@ -107,16 +107,16 @@ struct MacSettingsOverviewPane: View {
 
     // MARK: Where your recordings are
 
-    /// The four steps as tiles in a row with an arrow between them (the board); each opens its pane.
+    /// The four steps as tiles in a row with an arrow between them (the board); each opens its pane. The tiles are
+    /// all as tall as the tallest, and the arrows sit at their middle.
     private func whereCard(_ steps: [SettingsOverviewRow]) -> some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             ForEach(steps.indices, id: \.self) { i in
                 let row = steps[i]
                 if i > 0 {
                     Image(systemName: "arrow.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(DS.Colour.tertiary)
-                        .padding(.top, 14)
                         .accessibilityHidden(true)
                 }
                 Button { open(SettingsPanes.pane(for: row.area)) } label: { whereTile(row) }
@@ -128,6 +128,8 @@ struct MacSettingsOverviewPane: View {
                     .accessibilityIdentifier(AX.Settings.whereStep(row.area.rawValue))
             }
         }
+        // The row is as tall as its tallest tile, which the others then fill.
+        .fixedSize(horizontal: false, vertical: true)
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .surfaceCard(radius: 12)
@@ -150,13 +152,15 @@ struct MacSettingsOverviewPane: View {
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
             }
+            // A 13 pt line's height, kept when a long title is scaled down, so every tile's state starts level.
+            .frame(height: 16)
             Text(row.state)
                 .font(.system(size: 12))
                 .foregroundStyle(row.isProblem ? DS.Colour.warningText : DS.Colour.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 72, maxHeight: .infinity, alignment: .topLeading)
         .background { shape.fill(DS.Colour.neutralFill) }
         .contentShape(shape)
     }

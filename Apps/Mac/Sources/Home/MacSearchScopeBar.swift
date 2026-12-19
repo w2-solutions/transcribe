@@ -8,7 +8,8 @@ import TranscribeKit
 /// (`MacHomeState.searchActive`: the search field has the focus or holds words or a choice): "Person", "Tag", "When"
 /// and "From" as `ScopeToken`s, the four menus the search field used to hold (same ids, `AX.MacHome.menu(slug)` and
 /// `.menuItem(_:_:)`), then how many recordings match and Clear. A token reads "Person: Karan" on an accent fill once
-/// something in its menu is chosen. The tokens scroll sideways when the column is narrow.
+/// something in its menu is chosen. The tokens scroll sideways when the column is narrow, fading at the edge they
+/// run past. The tokens start on the rows' cards' edge and the count and Clear keep to the rows' words' column.
 ///
 /// Its own view with its own queries (the menus read every voice's recordings), made only while searching.
 struct MacSearchScopeBar: View {
@@ -20,6 +21,11 @@ struct MacSearchScopeBar: View {
     @Query private var profiles: [VoiceProfile]
     @State private var home = MacHomeState.shared
     @State private var customRange = false
+    /// The edges the tokens run past (a narrow list, long choices): each fades instead of cutting a token off.
+    @State private var tokensRunPast = ScopeTokenOverflow()
+
+    /// The fade at an edge the tokens run past.
+    private static let fadeWidth: CGFloat = 24
 
     init() {}
 
@@ -49,8 +55,26 @@ struct MacSearchScopeBar: View {
                     whoseMenu(menus.whose, chips: chips)
                 }
                 .padding(.vertical, 2)
+                // Inside the scrolling content, so the tokens scroll to the column's own edges.
+                .padding(.horizontal, MacHomeMetrics.listEdgeInset)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .onScrollGeometryChange(for: ScopeTokenOverflow.self) { geometry in
+                ScopeTokenOverflow(leading: geometry.contentOffset.x > 1,
+                              trailing: geometry.contentOffset.x + geometry.containerSize.width
+                                  < geometry.contentSize.width - 1)
+            } action: { _, runPast in
+                tokensRunPast = runPast
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(0), .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: tokensRunPast.leading ? Self.fadeWidth : 0)
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: tokensRunPast.trailing ? Self.fadeWidth : 0)
+                }
+            }
             HStack(spacing: 8) {
             if let count = home.searchResultCount {
                 Text(Self.resultsText(count))
@@ -73,8 +97,8 @@ struct MacSearchScopeBar: View {
                 .accessibilityIdentifier(AX.MacShell.scope("clear"))
             }
             }
+            .padding(.horizontal, MacHomeMetrics.listTextInset)
         }
-        .padding(.horizontal, 12)
         .padding(.bottom, 8)
         // The bar stays while the pointer is on it: opening one of its menus may take the focus from the field.
         .onHover { home.scopeBarHovered = $0 }
@@ -219,4 +243,10 @@ struct MacSearchScopeBar: View {
         .accessibilityValue(MacHomeModel.menuValue(kind, chips: chips))
         .accessibilityIdentifier(AX.MacHome.menu(slug))
     }
+}
+
+/// Which edges of the scope bar the tokens run past.
+private struct ScopeTokenOverflow: Equatable {
+    var leading = false
+    var trailing = false
 }

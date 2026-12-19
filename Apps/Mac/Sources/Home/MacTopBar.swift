@@ -54,7 +54,7 @@ struct MacTopBar: View {
         .padding(.leading, sidebarHidden ? GlassWindowChrome.buttonsWidth : 4)
         .padding(.trailing, 12)
         // People: over the list only, so nothing floats on the person's pane beside it.
-        .frame(width: onPeople ? max(MacHomeMetrics.listMinWidth, MacListDivider.width(env: env, available: width)) : nil,
+        .frame(width: onPeople ? MacPeopleMetrics.listWidth(env: env, available: width) : nil,
                alignment: .leading)
         .frame(height: MacHomeMetrics.topBarHeight)
         .frame(maxWidth: .infinity, alignment: .leading)

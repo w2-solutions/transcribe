@@ -107,23 +107,33 @@ private struct DiscardUndoHost: ViewModifier {
     }
 }
 
-/// "Discarded “Speaker 3”" and Undo, in a glass capsule (it floats over the content).
+/// "Discarded “Speaker 3”" and Undo, in a glass capsule (it floats over the content). It shows right under the naming
+/// payoff toast, so it has the kit `GlassToast`'s sizes: 13 pt semibold in a 36 pt capsule on the Mac, 15 pt in 44 pt
+/// on the iPhone, 16 pt in from the leading edge, 12 pt before Undo.
 struct DiscardUndoToast: View {
     let text: String
     let toastID: String
     let undoID: String
     let onUndo: () -> Void
 
+    #if os(macOS)
+    private static let textSize: CGFloat = 13
+    private static let height: CGFloat = 36
+    #else
+    private static let textSize: CGFloat = 15
+    private static let height: CGFloat = 44
+    #endif
+
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Text(text)
-                .scaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
+                .scaledFont(size: Self.textSize, weight: .semibold, relativeTo: .subheadline)
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(2)
                 .accessibilityIdentifier(toastID)
             Button(action: onUndo) {
                 Text(NameSpeakerCopy.undoTitle)
-                    .scaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
+                    .scaledFont(size: Self.textSize, weight: .semibold, relativeTo: .subheadline)
                     .foregroundStyle(DS.Colour.accentText)
                     .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit)
                     .contentShape(Rectangle())
@@ -132,9 +142,10 @@ struct DiscardUndoToast: View {
             .accessibilityLabel(NameSpeakerCopy.undoTitle)
             .accessibilityIdentifier(undoID)
         }
-        .padding(.leading, 18)
+        .padding(.leading, 16)
         .padding(.trailing, 8)
-        .glassEffect(.regular, in: .capsule)
+        .frame(minHeight: Self.height)
+        .glassCapsule()
         .accessibilityElement(children: .contain)
     }
 }

@@ -28,8 +28,18 @@ struct ProcessingPanel: View {
     @State private var infoHeight: CGFloat = 0
     @State private var buttonsHeight: CGFloat = 0
 
-    /// The card's padding (18 + 12) around the scrolling part and the buttons.
-    private static let chrome: CGFloat = 30
+    /// The card's padding (18 + 12) around the scrolling part and the buttons, and on the Mac the gap under the card.
+    private static let chrome: CGFloat = 30 + bottomGap
+
+    #if os(macOS)
+    /// Board M-Processing: the card keeps one width in a wide pane (centred by its host) and floats 20 pt clear of
+    /// the pane's foot, as far as it is from the sides in a pane just wide enough for it.
+    private static let maxWidth: CGFloat = 520
+    private static let bottomGap: CGFloat = 20
+    #else
+    private static let maxWidth: CGFloat = .infinity
+    private static let bottomGap: CGFloat = 0
+    #endif
 
     init(recordingID: UUID, maxHeight: CGFloat = .infinity,
          onContinueInBackground: @escaping () -> Void, onShowTranscriptNow: @escaping () -> Void) {
@@ -61,7 +71,9 @@ struct ProcessingPanel: View {
         // the words stay on a surface.
         .background { ProcessingCardUnderlay() }
         .glassPanel(radius: DS.Radius.nowCard)
+        .frame(maxWidth: Self.maxWidth)
         .padding(.horizontal, 12)
+        .padding(.bottom, Self.bottomGap)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Processing.card)
     }

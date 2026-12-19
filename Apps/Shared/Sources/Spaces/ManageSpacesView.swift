@@ -6,8 +6,10 @@ import TranscribeKit
 
 /// Manage Spaces (redesign of 2026-12-16; board Spaces-Manage; `spaces.md` "Manage spaces"): the spaces in order (drag
 /// a row's handle onto another row, or Move Up / Move Down from the row's menu or VoiceOver's actions), New Space…,
-/// "No space" with its count (it selects No space in Recordings' switcher), and Sort Into Spaces…. Reached through `Route.manageSpaces` on the iPhone (pushed); on the Mac it is shown in
-/// `ManageSpacesSheet` (480 wide, with Done). The rows, counts and new orders come from `ManageSpacesModel`.
+/// "No space" with its count (it selects No space in Recordings' switcher), and Sort Into Spaces…. Reached through
+/// `Route.manageSpaces` on the iPhone (pushed); on the Mac it is shown in `ManageSpacesSheet` (480 wide, with Done),
+/// where its title is the sheet's own header at the cards' left edge (`spacesPageTitle`). The rows, counts and new
+/// orders come from `ManageSpacesModel`.
 struct ManageSpacesView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -69,10 +71,11 @@ struct ManageSpacesView: View {
             }
             ListFootnote(SpacesCopy.manageNote)
         }
-        .navigationTitle(SpacesCopy.manageTitle)
+        .spacesPageTitle(SpacesCopy.manageTitle)
         .inlineNavigationTitle()
         .navigationDestination(item: $openSpace) { id in
             SpaceDetailView(spaceID: id)
+                .environment(\.spacesPageIsPushed, true)
         }
         .sheet(isPresented: $showsNew) {
             NewSpaceSheet { _ in showsNew = false }
@@ -93,7 +96,10 @@ struct ManageSpacesView: View {
     // MARK: Rows
 
     private func spaceRow(_ row: ManageSpacesModel.Row, ids: [UUID]) -> some View {
-        HStack(spacing: 10) {
+        // No gap: the handle's box is pulled 8 pt left (see `handle`), so its glyph starts where the "+" of New
+        // Space… and "No space" start, and the names start where "New Space…" does (measured on the Mac: the glyph
+        // was 8 pt right of the "+", the names 17.5 pt right of "New Space…").
+        HStack(spacing: 0) {
             handle(row, ids: ids)
             Button { open(row.id) } label: {
                 HStack(spacing: 10) {
@@ -149,14 +155,16 @@ struct ManageSpacesView: View {
         }
     }
 
-    /// The drag handle at the row's leading edge (the board's two-line glyph in a 30 pt box). It drags the space's id
-    /// as text; VoiceOver gets Move Up and Move Down as actions instead.
+    /// The drag handle at the row's leading edge (the board's two-line glyph in a 30 pt box, the box 8 pt into the
+    /// row's inset so the glyph itself sits on it). It drags the space's id as text; VoiceOver gets Move Up and Move
+    /// Down as actions instead.
     private func handle(_ row: ManageSpacesModel.Row, ids: [UUID]) -> some View {
         Image(systemName: "equal")
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(DS.Colour.chevron)
             .frame(width: 30, height: 30)
             .contentShape(Rectangle())
+            .padding(.leading, -8)
             .draggable(row.id.uuidString) {
                 Text(row.name)
                     .font(.callout.weight(.medium))

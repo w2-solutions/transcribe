@@ -64,6 +64,10 @@ struct PersonView: View {
     }
 
     private var platform: DevicePlatform { .current }
+
+    /// How far a small control's touch area reaches past its drawing, so it is the platform's least target
+    /// (`DS.Space.hit`: 44 pt on the iPhone, 32 on the Mac) without moving the layout, as the kit's small controls do.
+    private static func hitOutset(_ drawn: CGFloat) -> CGFloat { Swift.max(0, (DS.Space.hit - drawn) / 2) }
     private var localChannel: String { env.config.channel ?? CaptureChannel.current }
 
     var body: some View {
@@ -186,8 +190,15 @@ struct PersonView: View {
                     actionsBlock(profile)
                 }
             }
+            // The Mac's pane: the board's inset on every side (M-People, M-Person), the same as an unnamed voice's
+            // pane (`MacUnnamedVoicePane`), so the header does not jump between the two. The header adds 4 at the top.
+            #if os(macOS)
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            #else
             .padding(.horizontal, DS.Space.screenInset)
             .padding(.top, 8)
+            #endif
             .padding(.bottom, 32)
             // The Mac's page fills its pane, whose width the user sets with the divider, as the transcript does.
             #if os(macOS)
@@ -411,7 +422,7 @@ struct PersonView: View {
                 .padding(.horizontal, 14)
                 .frame(minHeight: 30)
                 .background { Capsule().fill(DS.Colour.ink) }
-                .contentShape(Capsule())
+                .contentShape(Capsule().inset(by: -Self.hitOutset(30)))
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -445,7 +456,7 @@ struct PersonView: View {
                     Capsule().strokeBorder(DS.Colour.secondary.opacity(0.6),
                                            style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                 }
-                .contentShape(Capsule())
+                .contentShape(Capsule().inset(by: -Self.hitOutset(30)))
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -556,7 +567,7 @@ struct PersonView: View {
                     .frame(width: 26, height: 26)
                     .background { Circle().fill(state.isPlayable ? DS.Colour.accentFill : DS.Colour.neutralFill) }
                     .frame(width: 32, height: 32)
-                    .contentShape(Circle())
+                    .contentShape(Circle().inset(by: -Self.hitOutset(32)))
             }
             .buttonStyle(.plain)
             .disabled(!state.isPlayable)
@@ -621,11 +632,18 @@ struct PersonView: View {
                     .rotationEffect(.degrees(open ? 180 : 0))
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 14)
+            // A full-width block among the cards: their text edges and corner (`ListCard`: 12 / 12 on the Mac, 16 / 14
+            // on the iPhone), so its words and chevron line up with the rows above.
+            #if os(macOS)
+            .padding(.horizontal, 12)
+            #else
+            .padding(.leading, 16)
+            .padding(.trailing, 14)
+            #endif
             .padding(.vertical, 10)
             .frame(minHeight: rowHeight)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.Colour.neutralFill)
+                RoundedRectangle(cornerRadius: DS.Radius.list, style: .continuous).fill(DS.Colour.neutralFill)
             }
             .contentShape(Rectangle())
         }
@@ -737,7 +755,7 @@ struct PersonView: View {
                     .foregroundStyle(DS.Colour.onInk)
                     .frame(width: 32, height: 32)
                     .background { Circle().fill(DS.Colour.ink) }
-                    .contentShape(Circle())
+                    .contentShape(Circle().inset(by: -Self.hitOutset(32)))
             }
             .buttonStyle(.plain)
             .opacity(canPlay ? 1 : 0)
@@ -841,7 +859,7 @@ struct PersonView: View {
                         Circle().fill(state.isPlayable ? SpeakerPalette.colour(slot: slot).dot : DS.Colour.neutralFill)
                     }
                     .frame(width: 32, height: 32)
-                    .contentShape(Circle())
+                    .contentShape(Circle().inset(by: -Self.hitOutset(32)))
             }
             .buttonStyle(.plain)
             .disabled(!state.isPlayable)

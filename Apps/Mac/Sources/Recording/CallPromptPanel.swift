@@ -166,7 +166,8 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 /// field records; Esc is Not Now once the panel has the keyboard. When a recorded call ends it asks instead whether to
 /// stop: the title with "Transcribe is still recording." under it, then Keep Recording (also Esc) and Stop Recording
 /// (ink), with no name field. Mac sizes, fixed (the Mac has no Dynamic Type): 300 wide, 14 pt padding, radius 16, a
-/// 32 pt tile, the title 14 semibold, the field 28 high in 13 pt, the line 12 pt, buttons 28 high.
+/// 32 pt tile, the title 14 semibold, the field 28 high in 13 pt, the line 12 pt, buttons and ⋯ 28 high. The tile, the
+/// words beside it and ⋯ share one centre line.
 struct CallPromptView: View {
     let content: CallPromptContent
     /// Not Now, or Keep Recording.
@@ -190,7 +191,7 @@ struct CallPromptView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 // The same phone on both boards; "ended" is in the words.
                 Image(systemName: "phone")
                     .font(.system(size: 15, weight: .medium))
@@ -274,7 +275,7 @@ struct CallPromptView: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(DS.Colour.ink)
-                .frame(width: 24, height: 24)
+                .frame(width: Self.controlHeight, height: Self.controlHeight)
                 .background(DS.Colour.neutralFill, in: Circle())
                 .contentShape(Circle())
         }
@@ -297,8 +298,9 @@ struct CallPromptView: View {
     }
 }
 
-/// The prompt's buttons as the boards draw them: 28 high, 12 pt in, radius 7. Not Now and Keep Recording on a grey
-/// fill; Record in record red (it starts a recording); Stop Recording in ink.
+/// The prompt's buttons as the boards draw them (M-CallPrompt, M-CallEnded): capsules 28 high, 12 pt in, as the app's
+/// other pills are. Not Now and Keep Recording on a grey fill; Record in record red (it starts a recording) after the
+/// board's dot; Stop Recording in ink after the board's square.
 private struct CallPromptButtonStyle: ButtonStyle {
     enum Role { case secondary, record, stop }
     let role: Role
@@ -306,14 +308,36 @@ private struct CallPromptButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: role == .secondary ? .medium : .semibold))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 12)
-            .frame(height: CallPromptView.controlHeight)
-            .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .opacity(configuration.isPressed ? 0.75 : (isEnabled ? 1 : 0.5))
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        HStack(spacing: 6) {
+            mark
+            configuration.label
+        }
+        .font(.system(size: 13, weight: role == .secondary ? .medium : .semibold))
+        .foregroundStyle(foreground)
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(height: CallPromptView.controlHeight)
+        .background(fill, in: Capsule(style: .continuous))
+        .opacity(configuration.isPressed ? 0.75 : (isEnabled ? 1 : 0.5))
+        .contentShape(Capsule(style: .continuous))
+    }
+
+    /// The record dot and the stop square the boards draw before the words; drawings only.
+    @ViewBuilder private var mark: some View {
+        switch role {
+        case .secondary:
+            EmptyView()
+        case .record:
+            Circle()
+                .fill(foreground)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+        case .stop:
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(foreground)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+        }
     }
 
     private var fill: Color {

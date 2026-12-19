@@ -42,7 +42,7 @@ struct TranscriptInspectorView<Summary: View, Info: View, Chat: View>: View {
                                         id: AX.Inspector.tabs,
                                         optionID: { $0 == .chat ? AX.Transcript.chatToggle : AX.Inspector.tab($0.rawValue) },
                                         valueText: { $0.rawValue })
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, inspectorInset)
                     .padding(.top, 12)
                     .padding(.bottom, 8)
             }
@@ -51,7 +51,7 @@ struct TranscriptInspectorView<Summary: View, Info: View, Chat: View>: View {
                 ScrollView {
                     summary
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, inspectorInset)
                         .padding(.vertical, 10)
                 }
                 .scrollContentBackground(.hidden)
@@ -59,7 +59,7 @@ struct TranscriptInspectorView<Summary: View, Info: View, Chat: View>: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) { info }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, inspectorInset)
                         .padding(.vertical, 10)
                 }
                 .scrollContentBackground(.hidden)
@@ -71,6 +71,10 @@ struct TranscriptInspectorView<Summary: View, Info: View, Chat: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
+
+/// The inspector's side inset: the tab control's track, the Summary's and Info's lines and cards, and the Chat tab's
+/// field (`ChatPanel`) share one edge. (The Summary and Info content was 14 pt in, 2 pt inside the track above it.)
+private let inspectorInset: CGFloat = 12
 
 /// One section of the inspector's Info tab: the kit's heading over its lines.
 struct TranscriptInfoSection<Accessory: View, Lines: View>: View {

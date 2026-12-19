@@ -42,7 +42,10 @@ struct MacHomeSidebar: View {
             }
             // On the window's three buttons' line (`GlassWindowChrome`): its middle is the top bar's, 26 pt down.
             .frame(height: 24)
-            .padding(.bottom, 14)
+            // The glyph ends where the rows' counts and the Settings key cap end (10 pt in from the rows' edge).
+            .padding(.trailing, 4)
+            // "Library" on the line of the list column's first heading ("Today": `MacTimelineColumn.heading`).
+            .padding(.bottom, 18)
             InspectorSectionHeading(MacSidebarModel.libraryHeading)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
@@ -108,7 +111,7 @@ struct MacHomeSidebar: View {
                     .frame(width: 20)
                 Text(title)
                     .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(DS.Colour.ink)
+                    .foregroundStyle(isSelected ? DS.Colour.accentText : DS.Colour.ink)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if let count {

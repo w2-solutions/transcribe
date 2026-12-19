@@ -51,8 +51,8 @@ struct MacSettingsPaneContent: View {
     }
 }
 
-/// About (board S-Mac-About): the app's icon, "Transcribe" and the version with the update button, the automatic switch
-/// in its card and its note (`UpdatesSettingsSection`), Acknowledgements… as a pill, Troubleshooting (both
+/// About (board S-Mac-About): the app's icon, "Transcribe" and the version with the update button and the automatic
+/// switch in one card, and its note (`UpdatesSettingsSection`), Acknowledgements… as a pill, Troubleshooting (both
 /// logs, each with Copy at its right), and the closing line.
 /// There is no Updates pane.
 private struct MacAboutPane: View {

@@ -228,10 +228,12 @@ struct SettingsListAction: View {
     var role: Role = .accent
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.spacing) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: Self.symbolSize, weight: .semibold))
+                    // The Mac's rows above have a 24 pt disc: the same column, so the words share its edge.
+                    .frame(width: Self.symbolWidth)
                     .accessibilityHidden(true)
             }
             Text(title)
@@ -244,6 +246,16 @@ struct SettingsListAction: View {
         .frame(minHeight: SettingsListMetrics.minHeight)
         .contentShape(Rectangle())
     }
+
+    #if os(macOS)
+    private static let spacing = SettingsListMetrics.spacing
+    private static let symbolSize: CGFloat = 13
+    private static let symbolWidth: CGFloat? = 24
+    #else
+    private static let spacing: CGFloat = 8
+    private static let symbolSize: CGFloat = 15
+    private static let symbolWidth: CGFloat? = nil
+    #endif
 
     private var colour: Color {
         switch role {
@@ -301,8 +313,9 @@ struct SettingsListStatus: View {
 }
 
 /// A pill button inside a card (the iCloud page's "Sync Now" and "Sync Audio Now", side by side): 44 high, accent tint
-/// on a 10 % accent fill (Mac: a capsule 26 high, a grey fill, ink text, as the glass boards' Copy, Install and Sync
-/// Now). `isDestructive` draws its title in red (the Mac's "Remove iCloud Copy…", on the faint destructive fill).
+/// on a 10 % accent fill (Mac: a capsule 28 high, as the kit's `PillButtonStyle` on the Overview and the glass boards'
+/// Copy, Install and Sync Now; a grey fill, ink text). `isDestructive` draws its title in red (the Mac's "Remove
+/// iCloud Copy…", on the faint destructive fill).
 struct SettingsPillButtonStyle: ButtonStyle {
     var isDestructive = false
 
@@ -313,7 +326,7 @@ struct SettingsPillButtonStyle: ButtonStyle {
             .foregroundStyle(isDestructive ? DS.Colour.destructive : DS.Colour.ink)
             .lineLimit(1)
             .padding(.horizontal, 12)
-            .frame(height: 26)
+            .frame(height: 28)
             .background(Capsule(style: .continuous)
                 .fill(isDestructive ? DS.Colour.destructiveFill : DS.Colour.neutralFill))
             .contentShape(Capsule())

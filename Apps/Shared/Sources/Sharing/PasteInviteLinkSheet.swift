@@ -31,7 +31,7 @@ struct PasteInviteLinkSheet: View {
     }
 
     private var linkForm: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField(SharingCopy.inviteLinkField, text: $text, axis: .vertical)
@@ -58,22 +58,15 @@ struct PasteInviteLinkSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(SharingCopy.pasteTitle)
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(SharingCopy.cancel) { dismiss() }
-                        .disabled(isReading)
-                        .accessibilityIdentifier(AX.Sharing.pasteCancel)
-                }
-                // Continue only reads the link (Return may press it on the Mac): the accept sheet that follows asks,
-                // and there Return never accepts.
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(SharingCopy.pasteContinue, action: readLink)
-                        .disabled(!hasText || isReading || env.sharedWithMe == nil)
-                        .accessibilityIdentifier(AX.Sharing.pasteContinue)
-                }
-            }
+            // Continue only reads the link (Return may press it on the Mac): the accept sheet that follows asks,
+            // and there Return never accepts. The title and buttons are the sheets' shared chrome (`sheetChrome`).
+            .sheetChrome(title: SharingCopy.pasteTitle,
+                         cancel: SheetChromeAction(title: SharingCopy.cancel, id: AX.Sharing.pasteCancel,
+                                                   isEnabled: !isReading) { dismiss() },
+                         confirm: SheetChromeAction(title: SharingCopy.pasteContinue, id: AX.Sharing.pasteContinue,
+                                                    isEnabled: hasText && !isReading && env.sharedWithMe != nil) {
+                             readLink()
+                         })
             .macSheetIdentifier(AX.Sharing.pasteSheet)
         }
         .accessibilityIdentifier(AX.Sharing.pasteSheet)

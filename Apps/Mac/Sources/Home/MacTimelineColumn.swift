@@ -293,7 +293,7 @@ struct MacTimelineColumn: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, MacHomeMetrics.listEdgeInset)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Home.timeline)
     }
@@ -301,7 +301,8 @@ struct MacTimelineColumn: View {
     /// "Today" · "1", "Yesterday" · "3": every heading with its count. Sticky, on the window's wash.
     private func heading(_ section: TimelineSection, index i: Int) -> some View {
         SectionHeading(section.heading, trailing: "\(section.count)", style: .caps, id: AX.Home.section(i))
-            .padding(.horizontal, 12)   // where the rows' words start and end
+            // Where the rows' words start and end.
+            .padding(.horizontal, MacHomeMetrics.listTextInset - MacHomeMetrics.listEdgeInset)
             .padding(.top, i == 0 ? 4 : 12)
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity, alignment: .leading)

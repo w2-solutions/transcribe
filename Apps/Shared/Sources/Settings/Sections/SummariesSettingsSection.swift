@@ -155,7 +155,7 @@ struct ModelsSettingsSection: View {
         return TimelineView(.periodic(from: .now, by: 60)) { _ in
             // Each minute, so "seen 2 minutes ago" keeps up.
             let model = ranking.presentation(opener: env.summaries?.opener)
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
                 ModelsHeading(title: SummaryCopy.providersHeader)
                 ProvidersCard(hosted: providers.hosted, model: model, editingKey: $editingKey)
                 ModelsHeading(title: SummaryCopy.orderHeader, showsScope: true)
@@ -189,7 +189,8 @@ struct ModelsSettingsSection: View {
 }
 
 /// A heading in the board's case (S-Mac-Summaries), with "All your devices" (or "This Mac" with sync off) at the right
-/// of the ones that hold synced choices.
+/// of the ones that hold synced choices. It adds no space of its own: the page's 10 pt spacing sets it from the card
+/// above and the card under it, as on every other pane.
 private struct ModelsHeading: View {
     let title: String
     var showsScope = false
@@ -201,8 +202,6 @@ private struct ModelsHeading: View {
         SectionHeading(title,
                        trailing: showsScope ? SettingsPagesModel.modelsScope(syncOn: syncOn, platform: .current) : nil,
                        style: .list)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
     }
 }
 
@@ -240,27 +239,27 @@ extension ModelListCard.Actions {
 /// The notes under the model list, top to bottom: "Loading your list from iCloud…" while it can't be edited, the amber
 /// "Your model list is full…" after a refused edit, the list note (what the order means and how to change it), the
 /// removed note, the sync-off note and, on the Mac, what a model server receives (the presentation leaves that one out
-/// on the iPhone).
+/// on the iPhone). Drawn as the redesign's footnotes (`ListFootnote`: 12 pt, inset 4), as under every other card.
 struct ModelListNotes: View {
     let model: ModelListPresentation
     let listFull: Bool
 
     var body: some View {
         if let loading = model.loadingNote {
-            SettingsFootnote(loading).accessibilityIdentifier(AX.Summaries.listLoading)
+            ListFootnote(loading, id: AX.Summaries.listLoading)
         }
         if listFull {
-            AmberNote(text: SummaryCopy.listFull).accessibilityIdentifier(AX.Summaries.listFull)
+            AmberNote(text: SummaryCopy.listFull, inset: 4).accessibilityIdentifier(AX.Summaries.listFull)
         }
-        SettingsFootnote(model.listNote).accessibilityIdentifier(AX.Summaries.listNote)
+        ListFootnote(model.listNote, id: AX.Summaries.listNote)
         if let removed = model.removedNote {
-            SettingsFootnote(removed).accessibilityIdentifier(AX.Summaries.removedNote)
+            ListFootnote(removed, id: AX.Summaries.removedNote)
         }
         if let off = model.syncOffNote {
-            SettingsFootnote(off).accessibilityIdentifier(AX.Summaries.syncOffNote)
+            ListFootnote(off, id: AX.Summaries.syncOffNote)
         }
         if let server = model.serverNote {
-            SettingsFootnote(server).accessibilityIdentifier(AX.Summaries.serverNote)
+            ListFootnote(server, id: AX.Summaries.serverNote)
         }
     }
 }

@@ -85,11 +85,12 @@ struct MacPeopleSearchField: View {
     @Environment(MacSelection.self) private var selection
     @State private var home = MacHomeState.shared
     @FocusState private var focused: Bool
+    @State private var isNarrow = false
 
     var body: some View {
         @Bindable var home = home
         GlassSearchField(isFocused: focused) {
-            TextField("Search People", text: $home.peopleSearchText)
+            TextField(isNarrow ? "Search" : "Search People", text: $home.peopleSearchText)
                 .textFieldStyle(.plain)
                 .font(DS.Typo.listBody)
                 .focused($focused)
@@ -111,6 +112,7 @@ struct MacPeopleSearchField: View {
                     .accessibilityIdentifier(AX.MacHome.searchClear)
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 160 } action: { isNarrow = $0 }
         .onChange(of: selection.searchFocusRequest) { _, _ in focused = true }
     }
 }
@@ -133,6 +135,8 @@ struct MacHomeSearchText: View {
     /// Return was pressed on this text: its suggestions stay hidden until it changes.
     @State private var dismissedFor: String?
     @State private var hoveringSuggestions = false
+    /// Too narrow for the prompt beside the key cap.
+    @State private var isNarrow = false
 
     var body: some View {
         @Bindable var home = home
@@ -140,7 +144,8 @@ struct MacHomeSearchText: View {
         let query = MacHomeModel.query(home.query, selectedSpace: selectedSpace)
         let suggestions = suggestionList(query: query)
         GlassSearchField(isFocused: focused) {
-            TextField(SearchTabCopy.fieldPrompt, text: $home.fieldText)
+            // A small window has no room for the whole prompt: one word, not a cut-off sentence.
+            TextField(isNarrow ? "Search" : SearchTabCopy.fieldPrompt, text: $home.fieldText)
                 .textFieldStyle(.plain)
                 .font(DS.Typo.listBody)
                 .focused($focused)
@@ -190,6 +195,7 @@ struct MacHomeSearchText: View {
                 KeyCap("⌥⌘F")
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 320 } action: { isNarrow = $0 }
         .overlay(alignment: .topLeading) {
             if focused || hoveringSuggestions, !suggestions.isEmpty {
                 suggestionPanel(suggestions)

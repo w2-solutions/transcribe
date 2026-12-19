@@ -137,8 +137,8 @@ extension SyncSettingsSection {
             }
             if env.settings.syncEnabled {
                 #if os(macOS)
+                // No space of its own: the page's spacing sets it from the card above, as on every other pane.
                 SectionHeading(SyncWhatSyncs.nowHeading, style: .list)
-                    .padding(.top, 6)
                 macStatusCard(sync, on: on)
                 #else
                 statusCard(sync, on: on)
@@ -148,7 +148,7 @@ extension SyncSettingsSection {
             SettingsListFootnote(SettingsPagesModel.iCloudFootnote(explanation), id: AX.Sync.explanation)
             if let errorText {
                 Text(errorText)
-                    .font(DS.Typo.meta)
+                    .modifier(SettingsListSubtitleFont())
                     .foregroundStyle(DS.Colour.destructive)
                     .padding(.horizontal, 4)
             }
@@ -179,10 +179,10 @@ extension SyncSettingsSection {
     /// private iCloud while Sync with iCloud is on, each with a tick; on the Mac, "Stays on this Mac" beside it, each
     /// with a lock. Words on plain cards; shown whether sync is on or off, since it says what the switch would do.
     @ViewBuilder private var whatSyncs: some View {
-        SectionHeading(SyncWhatSyncs.heading, style: .list)
-            .padding(.top, 6)
         #if os(macOS)
-        HStack(alignment: .top, spacing: 12) {
+        SectionHeading(SyncWhatSyncs.heading, style: .list)
+        // The two cards as far apart as the page's cards are from each other (the board's 10).
+        HStack(alignment: .top, spacing: SettingsListMetrics.pageSpacing) {
             SyncFactsCard(title: SyncWhatSyncs.syncsTitle, lines: SyncWhatSyncs.syncs, systemImage: "checkmark",
                           tint: DS.Colour.statusOn, note: nil, id: AX.PhoneSettings.whatSyncs)
             SyncFactsCard(title: SyncWhatSyncs.staysTitle, lines: SyncWhatSyncs.stays, systemImage: "lock",
@@ -190,6 +190,8 @@ extension SyncSettingsSection {
         }
         .fixedSize(horizontal: false, vertical: true)
         #else
+        SectionHeading(SyncWhatSyncs.heading, style: .list)
+            .padding(.top, 6)
         ListCard {
             ForEach(SyncWhatSyncs.phoneRows(audio: env.settings.syncAudio), id: \.title) { row in
                 HStack(spacing: SettingsListMetrics.spacing) {

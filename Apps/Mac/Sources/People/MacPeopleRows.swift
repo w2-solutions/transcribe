@@ -7,16 +7,35 @@ import TranscribeKit
 // fixed type (no Dynamic Type on the Mac). The rows hold no rules: what they say comes from `PeopleListModel` and
 // `MacPeopleModel`.
 
-/// The board's sizes for the left column.
+/// The board's sizes for the left column. The list's edges are the timeline's (`MacTimelineColumn`): a chosen row's
+/// card 8 pt in from the column, the words and discs 12 pt inside that, so both lists' text starts and ends on one
+/// line.
 enum MacPeopleMetrics {
     static let disc: CGFloat = 34
-    static let rowRadius: CGFloat = 10
-    static let cardRadius: CGFloat = 14
+    /// A chosen row's card, as the timeline's.
+    static let rowRadius: CGFloat = DS.Radius.timelineRow
     static let detailRadius: CGFloat = 18
-    static let pillHeight: CGFloat = 26
+    /// A pill, the play disc and the name field: the Mac's least click target.
+    static let pillHeight: CGFloat = 28
+    /// The column's edge to a row's card: the timeline's.
+    static let listInset: CGFloat = MacHomeMetrics.listEdgeInset
+    /// A row's card to its words (and a heading's), so they start where the timeline's do.
+    static let rowInset: CGFloat = MacHomeMetrics.listTextInset - MacHomeMetrics.listEdgeInset
+    /// The filter control and the banners sit this far inside the rows' cards (board M-People).
+    static let controlInset: CGFloat = 8
+    /// The right pane's inset round a person's or an unnamed voice's page (board M-People).
+    static let pagePadding: CGFloat = 24
+    /// The least the column can be for the filter's three titles in full (280 pt and its insets); it ran off both
+    /// sides of a 260 pt column in a small window.
+    static let listMinWidth: CGFloat = 312
+
+    /// The column's width: the list's own, but never under `listMinWidth`. The top bar's People search keeps to it.
+    @MainActor static func listWidth(env: AppEnvironment, available: CGFloat) -> CGFloat {
+        max(listMinWidth, MacListDivider.width(env: env, available: available))
+    }
 }
 
-/// A small pill button, 26 high: "Name" (accent text on a 10 % accent fill), "Discard" (red text on the neutral
+/// A small pill button, 28 high: "Name" (accent text on a 10 % accent fill), "Discard" (red text on its faint red
 /// fill), "No" (ink on the neutral fill) or "Yes" (the row's one primary action: white on the accent).
 struct MacPeoplePill: View {
     enum Tone { case accent, destructive, neutral, primary }
@@ -36,7 +55,8 @@ struct MacPeoplePill: View {
     private var fillColour: Color {
         switch tone {
         case .accent: DS.Colour.accentFill
-        case .destructive, .neutral: DS.Colour.neutralFill
+        case .destructive: DS.Colour.destructiveFill
+        case .neutral: DS.Colour.neutralFill
         case .primary: DS.Colour.accent
         }
     }
@@ -47,7 +67,7 @@ struct MacPeoplePill: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(textColour)
                 .lineLimit(1)
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 12)
                 .frame(height: MacPeopleMetrics.pillHeight)
                 .background(Capsule(style: .continuous).fill(fillColour))
                 .contentShape(Capsule(style: .continuous))
@@ -148,7 +168,10 @@ struct MacUnnamedRow: View {
                             .accessibilityIdentifier(AX.People.unnamedRowYes(index))
                     }
                 }
-                if !nameOnSecondLine { namePill }
+                if !nameOnSecondLine {
+                    namePill
+                    if isHovering { discardPill }
+                }
             }
             HStack(alignment: .center, spacing: 8) {
                 Text(subtitle)
@@ -156,17 +179,17 @@ struct MacUnnamedRow: View {
                     .foregroundStyle(DS.Colour.secondary)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if nameOnSecondLine { namePill }
-                if isHovering || isSelected {
-                    MacPeoplePill(title: "Discard", tone: .destructive, action: onDiscard)
-                        .accessibilityLabel("Discard this voice")
-                        .accessibilityIdentifier(AX.People.unnamedRowDiscard(index))
+                if nameOnSecondLine {
+                    namePill
+                    if isHovering || isSelected { discardPill }
                 }
             }
-            .padding(.leading, 34)
-            .frame(minHeight: MacPeopleMetrics.pillHeight)
+            // Under the chip: the play disc and the gap after it.
+            .padding(.leading, MacPeopleMetrics.pillHeight + 8)
+            // Room for the pills where the line has them; else the words sit close under the chip.
+            .frame(minHeight: nameOnSecondLine ? MacPeopleMetrics.pillHeight : nil)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, MacPeopleMetrics.rowInset)
         .padding(.vertical, 6)
         .background {
             MacPeopleSelection(isSelected: isSelected)
@@ -197,12 +220,18 @@ struct MacUnnamedRow: View {
             .accessibilityIdentifier(AX.People.unnamedRowName(index))
     }
 
+    private var discardPill: some View {
+        MacPeoplePill(title: "Discard", tone: .destructive, action: onDiscard)
+            .accessibilityLabel("Discard this voice")
+            .accessibilityIdentifier(AX.People.unnamedRowDiscard(index))
+    }
+
     private var playButton: some View {
         Button(action: clip.toggle) {
             Image(systemName: clip.isPlaying ? "pause.fill" : "play.fill")
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(clip.canPlay ? DS.Colour.accentText : DS.Colour.tertiary)
-                .frame(width: 26, height: 26)
+                .frame(width: MacPeopleMetrics.pillHeight, height: MacPeopleMetrics.pillHeight)
                 .background { Circle().fill(DS.Colour.surface) }
                 .overlay { Circle().strokeBorder(DS.Colour.divider, lineWidth: 1) }
                 .contentShape(Circle())
@@ -275,7 +304,7 @@ struct MacVoiceRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, MacPeopleMetrics.rowInset)
             .padding(.vertical, 7)
             .background {
                 MacPeopleSelection(isSelected: isSelected)
@@ -306,7 +335,7 @@ struct MacPeopleLinkRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 PersonDisc(initial: initial, slot: nil, diameter: MacPeopleMetrics.disc)
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(DS.Colour.ink)
@@ -328,7 +357,7 @@ struct MacPeopleLinkRow: View {
                     .foregroundStyle(DS.Colour.chevron)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, MacPeopleMetrics.rowInset)
             .padding(.vertical, 7)
             .background {
                 MacPeopleSelection(isSelected: isSelected)
@@ -344,16 +373,20 @@ struct MacPeopleLinkRow: View {
     }
 }
 
-/// A section heading of the list: "Voices" with "5 voices" at the right (the kit's `.list` heading, padded as the
-/// board's 10/10/2/10).
+/// A section heading of the list: "PEOPLE" with "5 people" at the right. The kit's capitals heading, as the
+/// timeline's "TODAY" (board M-People), on the rows' own text edges and with the timeline's gaps (4 above the first,
+/// 12 above the rest, 6 below).
 struct MacPeopleHeading: View {
     let title: String
     let trailing: String?
     let id: String
+    /// The list's first heading sits closer to what is above it.
+    var isFirst = false
 
     var body: some View {
-        SectionHeading(title, trailing: trailing, style: .list, id: id)
-            .padding(.horizontal, 6)
-            .padding(.bottom, 2)
+        SectionHeading(title, trailing: trailing, style: .caps, id: id)
+            .padding(.horizontal, MacPeopleMetrics.rowInset)
+            .padding(.top, isFirst ? 4 : 12)
+            .padding(.bottom, 6)
     }
 }

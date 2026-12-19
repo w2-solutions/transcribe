@@ -272,7 +272,9 @@ struct AlwaysOnPanel: View {
                     .frame(width: 56, height: Self.fieldHeight)
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(DS.Colour.sharedOutline, lineWidth: 1))
-                    .frame(minHeight: 44)
+                    // The platform's least target (44 pt on the iPhone, 32 on the Mac): a fixed 44 made this row 8 pt
+                    // taller than the Keep going row under it on the Mac.
+                    .frame(minHeight: DS.Space.hit)
                     .contentShape(Rectangle())
                     .disabled(busy)
                     .accessibilityLabel(AlwaysOnCopy.customSaveFieldLabel)
@@ -289,7 +291,7 @@ struct AlwaysOnPanel: View {
                         .padding(.horizontal, 16)
                         .frame(height: Self.fieldHeight)
                         .background(Capsule(style: .continuous).fill(DS.Colour.accent))
-                        .frame(minHeight: 44)
+                        .frame(minHeight: DS.Space.hit)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

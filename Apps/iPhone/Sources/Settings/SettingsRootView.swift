@@ -37,8 +37,9 @@ struct SettingsHome: View {
                 whereCard(whereRows, platform: input.platform)
                     .padding(.bottom, 6)
                 ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                    // `.list` headings bring their own 4 pt inset: one more put these 8 pt in from the cards, where
+                    // every pushed Settings page's heading is 4 pt in.
                     SectionHeading(group.heading, style: .list, id: AX.PhoneSettings.groupHeading(index))
-                        .padding(.horizontal, 4)
                         .padding(.top, 6)
                     ListCard {
                         ForEach(group.rows) { row in

@@ -226,8 +226,11 @@ private struct NamingPopoverForm: View {
     }
 
     private func field(rows: [NamingPopoverRow]) -> some View {
+        // The dot sits in the list rows' own icon column (8 in, 14 wide), so it is over their dots and the typed name
+        // starts where their names do (board M-Naming-Popover).
         HStack(spacing: 8) {
             SpeakerDot(slot: model.fieldSlot)
+                .frame(width: Self.iconColumn)
             TextField("Name", text: $model.name)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
@@ -255,7 +258,8 @@ private struct NamingPopoverForm: View {
                 .accessibilityLabel("Name")
                 .accessibilityIdentifier(AX.NamingPopover.nameField)
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
         .frame(minHeight: 32)
         .background {
             RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.Colour.surface)
@@ -300,7 +304,7 @@ private struct NamingPopoverForm: View {
         Button { activate(row) } label: {
             HStack(spacing: 8) {
                 rowIcon(row, isHighlighted: isHighlighted)
-                    .frame(width: 14)
+                    .frame(width: Self.iconColumn)
                 Text(rowTitle(row))
                     .font(.system(size: 13, weight: isHighlighted ? .semibold : .regular))
                     .foregroundStyle(isHighlighted ? DS.Colour.onAccent : DS.Colour.ink)
@@ -348,6 +352,9 @@ private struct NamingPopoverForm: View {
         }
     }
 
+    /// The column a row's dot or symbol, and the field's dot, are centred in.
+    private static let iconColumn: CGFloat = 14
+
     private func rowTitle(_ row: NamingPopoverRow) -> String {
         switch row {
         case .person(let profile): profile.isMe ? "\(profile.name) (You)" : profile.name
@@ -367,11 +374,17 @@ private struct NamingPopoverForm: View {
     private var footer: some View {
         HStack(spacing: 10) {
             if model.rememberEffective {
-                Label("Remembered", systemImage: "checkmark")
-                    .help("Transcribe recognises this voice in new recordings")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .lineLimit(1)
+                // The tick 5 pt from its word, as the key is from "Next" (a `Label`'s own gap is about twice that).
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text("Remembered")
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(DS.Colour.secondary)
+                .help("Transcribe recognises this voice in new recordings")
             }
             Spacer(minLength: 0)
             if next != nil {

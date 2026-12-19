@@ -25,6 +25,10 @@ public struct SpaceSidebar: View {
 
     @State private var hovered: String?
     @State private var dropTarget: UUID?
+    /// The sidebar's own rows' rhythm (`MacHomeSidebar`): 30 high, names after a 20 pt symbol column, so the spaces'
+    /// names, "New Space" and the Library's labels share one edge.
+    private static let rowHeight: CGFloat = 30
+    private static let textInset: CGFloat = 38
     @State private var headingHovered = false
     @State private var newHovered = false
 
@@ -110,13 +114,14 @@ public struct SpaceSidebar: View {
                 Spacer(minLength: 20)
                 if let count {
                     Text("\(count)")
-                        .font(.system(size: 12))
+                        .font(.system(size: 11))
                         .monospacedDigit()
                         .foregroundStyle(DS.Colour.secondary)
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
+            .padding(.leading, Self.textInset)
+            .padding(.trailing, 10)
+            .frame(height: Self.rowHeight)
             .background {
                 // A quiet mark, not a filled row: the sidebar's one filled row is the place chosen above (Recordings,
                 // People), which a space only narrows.
@@ -124,8 +129,10 @@ public struct SpaceSidebar: View {
                     Capsule(style: .continuous)
                         .fill(DS.Colour.accent)
                         .frame(width: 3, height: 14)
+                        // In the symbol column, where the Library rows and New Space have their symbols.
+                        .frame(width: 20)
+                        .padding(.leading, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 1)
                 }
             }
             .contentShape(Rectangle())
@@ -173,9 +180,10 @@ public struct SpaceSidebar: View {
     /// on the heading's line "should be somewhere better").
     private var newRow: some View {
         Button(action: onNew) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 20)
                 Text("New Space")
                     .font(.system(size: 14))
                     .lineLimit(1)
@@ -183,7 +191,7 @@ public struct SpaceSidebar: View {
             }
             .foregroundStyle(newHovered ? DS.Colour.ink : DS.Colour.secondary)
             .padding(.horizontal, 10)
-            .frame(height: 32)
+            .frame(height: Self.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

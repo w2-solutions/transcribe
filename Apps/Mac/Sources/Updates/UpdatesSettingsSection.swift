@@ -7,9 +7,9 @@ import TranscribeKit
 /// Settings → About's updates (Mac only, §2; board S-Mac-About): the app's icon with "Transcribe" and "Version 0.8.0
 /// (412)" beside it and Check for Updates… at the right ("Update Available… 0.8.1", in accent, while an update waits;
 /// either way Sparkle's window), then "Check for updates automatically" (Sparkle's own setting, which it asks about
-/// once, on the second launch) alone in a card, and what an update check sends, with "More". With updates off (Debug,
-/// test runs, an unconfigured build) the controls are disabled and the note says why. The tabbed Settings' Updates tab
-/// went at the swap (2026-12-16); this is only drawn in the sidebar window's About pane.
+/// once, on the second launch) as the same card's second row, and what an update check sends, with "More". With
+/// updates off (Debug, test runs, an unconfigured build) the controls are disabled and the note says why. The tabbed
+/// Settings' Updates tab went at the swap (2026-12-16); this is only drawn in the sidebar window's About pane.
 struct UpdatesSettingsSection: View {
     @Environment(AppUpdater.self) private var updater
 
@@ -26,39 +26,38 @@ struct UpdatesSettingsSection: View {
         let title = UpdateCopy.checkTitle(pendingVersion: pending)
         let enabled = updater.controlsEnabled
         VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
-            HStack(spacing: 14) {
-                Image(nsImage: NSApplication.shared.applicationIconImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: Self.iconSize, height: Self.iconSize)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Transcribe").font(.system(size: 17, weight: .bold)).foregroundStyle(DS.Colour.ink)
-                    Text("Version \(AboutSettingsSection.versionText)")
-                        .font(.system(size: 13)).foregroundStyle(DS.Colour.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier(AX.MacSettings.aboutApp)
-                Spacer(minLength: 8)
-                Button { updater.checkForUpdates() } label: {
-                    if let pending {
-                        Text("\(title) \(pending)")
-                    } else {
-                        Text(title)
-                    }
-                }
-                .buttonStyle(UpdatePillStyle(isProminent: pending != nil))
-                .fixedSize()
-                .disabled(!enabled)
-                .opacity(enabled ? 1 : 0.5)
-                .accessibilityLabel(title)
-                .accessibilityValue(pending ?? "")
-                .accessibilityIdentifier(AX.Updates.checkNow)
-            }
-            .padding(.horizontal, 2)
-            .padding(.top, 4)
-            .padding(.bottom, 8)
+            // Board S-Mac-About: the app's row and the switch are one card (the row 84 high round the 58 pt icon).
             ListCard {
+                HStack(spacing: 14) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: Self.iconSize, height: Self.iconSize)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Transcribe").font(.system(size: 17, weight: .bold)).foregroundStyle(DS.Colour.ink)
+                        Text("Version \(AboutSettingsSection.versionText)")
+                            .font(.system(size: 13)).foregroundStyle(DS.Colour.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(AX.MacSettings.aboutApp)
+                    Spacer(minLength: 8)
+                    Button { updater.checkForUpdates() } label: {
+                        if let pending {
+                            Text("\(title) \(pending)")
+                        } else {
+                            Text(title)
+                        }
+                    }
+                    .buttonStyle(UpdatePillStyle(isProminent: pending != nil))
+                    .fixedSize()
+                    .disabled(!enabled)
+                    .opacity(enabled ? 1 : 0.5)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(pending ?? "")
+                    .accessibilityIdentifier(AX.Updates.checkNow)
+                }
+                .padding(.vertical, 13)
                 SettingsListToggle(title: "Check for updates automatically",
                                    isOn: Binding(get: { updater.automaticallyChecks },
                                                  set: { updater.setAutomaticallyChecks($0) }),
@@ -76,8 +75,9 @@ struct UpdatesSettingsSection: View {
     }
 }
 
-/// The update button as a Mac pill, 24 high: grey with ink text ("Check for Updates…", as `SettingsPillButtonStyle`),
-/// or white text on accent while an update waits ("Update Available… 0.8.1", the pane's one primary action).
+/// The update button as a Mac pill, a capsule 28 high as `SettingsPillButtonStyle`: grey with ink text ("Check for
+/// Updates…"), or white text on accent while an update waits ("Update Available… 0.8.1", the pane's one primary
+/// action).
 private struct UpdatePillStyle: ButtonStyle {
     let isProminent: Bool
 
@@ -86,10 +86,11 @@ private struct UpdatePillStyle: ButtonStyle {
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(isProminent ? DS.Colour.onAccent : DS.Colour.ink)
             .lineLimit(1)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(Capsule(style: .continuous)
                 .fill(isProminent ? DS.Colour.accent : DS.Colour.neutralFill))
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

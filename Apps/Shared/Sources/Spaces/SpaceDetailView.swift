@@ -101,11 +101,15 @@ struct SpaceDetailView: View {
     private func page(name: String) -> some View {
         SpacesPage {
             #if os(macOS)
-            Text(name)
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(DS.Colour.ink)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 4)
+            // In the Mac's sheet the name is the sheet's header (`spacesPageTitle`); pushed in the window's own
+            // stack, which draws no title, the page draws it.
+            if !inSheet {
+                Text(name)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(DS.Colour.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 4)
+            }
             #endif
             if showsExplainer == true {
                 Text(SpacesCopy.explainer)
@@ -148,7 +152,7 @@ struct SpaceDetailView: View {
 
             recordingsSection(name: name)
         }
-        .navigationTitle(name)
+        .spacesPageTitle(name)
         .largeNavigationTitle()
         .navigationDestination(isPresented: $showsPeople) {
             SpacePeoplePicker(spaceID: spaceID)

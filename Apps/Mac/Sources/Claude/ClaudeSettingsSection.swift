@@ -211,7 +211,8 @@ struct ClaudeSettingsSection: View {
             }
             .font(.system(size: 12))
             .foregroundStyle(DS.Colour.accentText)
-            .contentShape(Rectangle())
+            // A 28 pt click target round the one line, without moving anything.
+            .padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)

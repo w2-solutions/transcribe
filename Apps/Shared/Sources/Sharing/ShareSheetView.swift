@@ -238,19 +238,47 @@ struct ShareSheetView: View {
                 Text(note)
                     .font(DS.Typo.meta)
                     .foregroundStyle(DS.Colour.secondary)
-                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    #if os(macOS)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    #else
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
+                    #endif
                     .accessibilityIdentifier(AX.Share.note)
                     .staticTextOnMac()
             }
-            ShareSheetButton(title: model?.buttonTitle ?? SharingCopy.sheetShare, role: model?.buttonRole ?? .share,
-                             isEnabled: (model?.isButtonEnabled ?? false) && !isWorking, action: share)
+            #if os(macOS)
+            // The Mac sheets' shared button row (board M-Share): Cancel (Esc) and the action, pills at the
+            // bottom right.
+            HStack(spacing: SheetChromeMetrics.buttonGap) {
+                Spacer(minLength: 0)
+                Button(SharingCopy.cancel) { dismiss() }
+                    .buttonStyle(PillButtonStyle(.neutral))
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isWorking)
+                    .accessibilityIdentifier(AX.Share.cancel)
+                shareButton
+            }
+            #else
+            shareButton
+            #endif
         }
         .padding(.horizontal, ShareSheetMetrics.inset)
+        #if os(macOS)
+        .padding(.top, SheetChromeMetrics.buttonsTop)
+        .padding(.bottom, SheetChromeMetrics.inset)
+        #else
         .padding(.top, 8)
         .padding(.bottom, 12)
+        #endif
         .background(DS.Colour.ground)
+    }
+
+    private var shareButton: some View {
+        ShareSheetButton(title: model?.buttonTitle ?? SharingCopy.sheetShare, role: model?.buttonRole ?? .share,
+                         isEnabled: (model?.isButtonEnabled ?? false) && !isWorking, action: share)
     }
 
     private var levelBinding: Binding<Int> {

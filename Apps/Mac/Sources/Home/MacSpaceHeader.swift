@@ -19,7 +19,8 @@ struct MacSpaceHeader: View {
            let space = Spaces.items(folders).first(where: { $0.id == id }) {
             let people = profiles.count { !$0.isMe && $0.hasTag(id) }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // Centred: the pill's middle on the middle of the name's capitals (on one baseline it hung 3.5 pt low).
+                HStack(alignment: .center, spacing: 8) {
                     Text(space.name)
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(DS.Colour.ink)
@@ -47,8 +48,8 @@ struct MacSpaceHeader: View {
                 }
                 .font(.system(size: 12))
             }
-            .padding(.leading, 18)
-            .padding(.trailing, 14)
+            // The rows' words' column: the name over the headings and titles, the pill's edge over the counts and tags.
+            .padding(.horizontal, MacHomeMetrics.listTextInset)
             .padding(.top, 2)
             .padding(.bottom, 12)
             .accessibilityElement(children: .contain)

@@ -11,10 +11,19 @@ import TranscribeKit
 /// fixed.
 enum RecordingLayout {
     #if os(macOS)
-    static let sideInset: CGFloat = 12
+    /// The window's top row keeps the reading column's inset, so Hide and ⋯ end where the meters and the live text do
+    /// (board M-PopOut).
+    static let sideInset: CGFloat = 20
     static let textInset: CGFloat = 20
     static let topInset: CGFloat = 12
+    /// The pane's top row (board M-Recording): 16 in from the dark surface's sides, 14 down from its top.
+    static let paneSideInset: CGFloat = 16
+    static let paneTopInset: CGFloat = 14
     static let topButton: CGFloat = 30
+    /// The status capsule is as tall as the buttons beside it, so the top row has one height.
+    static let statusHeight: CGFloat = 30
+    /// The column the meter captions' and the hints' symbols are centred in, so their words start on one line.
+    static let hintIcon: CGFloat = 14
     static let topSymbol: CGFloat = 12
     static let sideButton: CGFloat = 38
     static let sideSymbol: CGFloat = 15
@@ -31,6 +40,8 @@ enum RecordingLayout {
     static let textInset: CGFloat = 24
     static let topInset: CGFloat = 8
     static let topButton: CGFloat = 44
+    static let statusHeight: CGFloat = 36
+    static let hintIcon: CGFloat = 16
     static let topSymbol: CGFloat = 18
     static let sideButton: CGFloat = 52
     static let sideSymbol: CGFloat = 19

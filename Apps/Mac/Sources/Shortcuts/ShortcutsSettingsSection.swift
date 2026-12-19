@@ -41,7 +41,9 @@ struct ShortcutsSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
-            SectionHeading(Self.heading, style: .list) { resetButton }
+            // The pill is laid out 20 pt high (it draws its own 28), so this heading sits from the footnote above and
+            // the card under it nearly as every other heading does, and the pill ends 6 pt above the card (the board).
+            SectionHeading(Self.heading, style: .list) { resetButton.frame(height: 20) }
             ListCard {
                 caption(Self.anyAppCaption)
                 ForEach(ShortcutAction.allCases, id: \.self) { action in
@@ -102,6 +104,8 @@ struct ShortcutsSettingsSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { keyboardHelpShown.toggle() } label: {
                 Text(Self.keyboardHelpTitle).font(.system(size: 12)).foregroundStyle(DS.Colour.accentText)
+                    // A 28 pt click target round the one line, without moving anything.
+                    .padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
             }
             .buttonStyle(.plain)
             .accessibilityValue(keyboardHelpShown ? "expanded" : "collapsed")

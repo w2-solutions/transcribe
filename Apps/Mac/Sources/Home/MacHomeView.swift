@@ -65,6 +65,8 @@ struct MacHomeView: View {
                                 MacListDivider(available: shared)
                             }
                             MacHomeDetail(inspectorFits: inspectorFits)
+                                // With neither a list nor the sidebar beside it, the window's gap here too.
+                                .padding(.leading, libraryIsEmpty && !fit.showsSidebar ? MacHomeMetrics.paneInset : 0)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     case .people:
@@ -148,6 +150,10 @@ enum MacHomeMetrics {
     /// The least the list (the timeline or People) and the pane beside it can be; the divider sets the list's width.
     static let listMinWidth: CGFloat = MacHomeLayout.listMin
     static let paneMinWidth: CGFloat = MacHomeLayout.paneMin
+    /// How far a row's card sits in from the list column's edges (the selected row's outline, a shared copy's).
+    static let listEdgeInset: CGFloat = 8
+    /// Where the rows' words start and end in the list column: the card's inset and its own 12 pt padding.
+    static let listTextInset: CGFloat = 20
     /// The search field's height (the top bar's glass groups).
     static let searchHeight: CGFloat = GlassMetrics.groupHeight
     /// A plain pane in the detail column (the first-launch pane): radius 18; the gap to the window's edge is 8.

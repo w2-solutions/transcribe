@@ -58,7 +58,13 @@ struct AlwaysOnConsentSheet: View {
         }
         .padding(.horizontal, 24)
         .padding(.top, 24)
+        // The Mac's sheet has no home-indicator inset: 15 here leaves 24 pt under the words of Not Now (a 32 pt
+        // button around an 11 pt line), the same as at the sides and the top (board M-AlwaysOn-Consent).
+        #if os(macOS)
+        .padding(.bottom, 15)
+        #else
         .padding(.bottom, 8)
+        #endif
         .presentationDetents([.large])
         .interactiveDismissDisabled(isTurningOn)
         .sheetSizing(minWidth: 480, minHeight: 560)

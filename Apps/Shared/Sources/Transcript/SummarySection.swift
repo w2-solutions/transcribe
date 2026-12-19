@@ -101,7 +101,9 @@ struct SummarySection: View {
     private func header(_ model: SummarySectionModel, menu: SummaryModelMenu, layout: BodyLayout?) -> some View {
         let canToggle = layout?.expandable ?? false
         let row = SummaryCardHeader(title: fillsTab ? "" : SummaryCopy.sectionTitle) {
-            HStack(spacing: 6) {
+            // In the inspector's tab "qwen3:14b · your other Mac", Collapse All and the chevron were 2 pt wider than
+            // the tab at 6 pt apart, and the model's line broke in two; Collapse All pads itself 4 pt a side.
+            HStack(spacing: fillsTab ? 2 : 6) {
                 if let status = model.status, status.inHeader {
                     headerStatus(status)
                 }
@@ -134,7 +136,7 @@ struct SummarySection: View {
                 .font(DS.Typo.caption.weight(.bold))
                 .foregroundStyle(DS.Colour.secondary)
                 .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                .frame(minWidth: 24, minHeight: 20)
+                .frame(minWidth: 24, minHeight: 20, alignment: Self.chevronAlignment)
                 .phoneHitHeight(drawn: 20)
         }
         .buttonStyle(.plain)
@@ -143,6 +145,16 @@ struct SummarySection: View {
         .accessibilityValue(isExpanded ? SummaryCopy.expanded : SummaryCopy.collapsed)
         .accessibilityHint(isExpanded ? "" : (hint ?? ""))
         .accessibilityIdentifier(AX.Transcript.Summary.header)
+    }
+
+    /// The Mac draws the chevron at its target's trailing edge, on the right edge of the overview and the lists' cards
+    /// under it (centred it sat 7 pt inside them); the iPhone keeps it centred in its touch target.
+    private static var chevronAlignment: Alignment {
+        #if os(macOS)
+        .trailing
+        #else
+        .center
+        #endif
     }
 
     /// The Mac opens a wide card expanded, as its board draws it: the first time the card is measured wide, before the

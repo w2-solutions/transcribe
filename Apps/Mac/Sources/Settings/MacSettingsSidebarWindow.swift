@@ -50,6 +50,12 @@ struct MacSettingsSidebarWindow: View {
     static let idealSize = CGSize(width: 960, height: 680)
     static let minimumSize = CGSize(width: 760, height: 560)
     static let sidebarWidth: CGFloat = 216 + 2 * GlassMetrics.sidebarInset
+    /// A sidebar row's inset inside its 8 pt rounded fill, and its heading's: the main window's sidebar rows' 10.
+    static let rowInset: CGFloat = 10
+    /// The pane's cards sit 16 pt from the sidebar's panel and 16 from the window's edge (boards S-Mac-*: cards from
+    /// 240 to 944 of 960); the sidebar's own 8 pt inset is the rest of the leading gap.
+    static let paneLeading: CGFloat = 16 - GlassMetrics.sidebarInset
+    static let paneTrailing: CGFloat = 16
 
     var body: some View {
         let input = MacSettingsOverviewRows.input(env: env, claude: claude, updater: updater,
@@ -142,14 +148,12 @@ struct MacSettingsSidebarWindow: View {
                     let group = SettingsPanes.groups[g]
                     let panes = group.panes.filter { SettingsPanes.matches($0, search: search) }
                     if let heading = group.heading, !panes.isEmpty {
-                        Text(heading.uppercased())
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(DS.Colour.secondary)
-                            .padding(.leading, 8)
-                            .padding(.top, 12)
-                            .padding(.bottom, 2)
-                            .accessibilityLabel(heading)
-                            .accessibilityAddTraits(.isHeader)
+                        // The main window's sidebar heading (11 pt capitals, `InspectorSectionHeading`), on the rows'
+                        // text inset; 16 above and 6 below it with the stack's spacing (board S-Mac-Overview).
+                        InspectorSectionHeading(heading)
+                            .padding(.leading, Self.rowInset)
+                            .padding(.top, 14)
+                            .padding(.bottom, 4)
                     }
                     ForEach(panes, id: \.self) { pane in
                         sidebarRow(pane, suffix: SettingsPanes.suffix(for: pane, rows: rows, input: input))
@@ -158,7 +162,7 @@ struct MacSettingsSidebarWindow: View {
             }
             .padding(.horizontal, 10)
             .padding(.top, 4)
-            .padding(.bottom, 14)
+            .padding(.bottom, 10)
         }
         .scrollIndicators(.never)
         .frame(maxHeight: .infinity)
@@ -203,7 +207,7 @@ struct MacSettingsSidebarWindow: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Self.rowInset)
             .frame(height: 30)
             .background {
                 if selected {
@@ -263,7 +267,8 @@ struct MacSettingsSidebarWindow: View {
                                        showToast: showToast)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
+            .padding(.leading, Self.paneLeading)
+            .padding(.trailing, Self.paneTrailing)
             .padding(.top, 22)
             .padding(.bottom, 20)
         }
@@ -293,7 +298,8 @@ struct MacSettingsSidebarWindow: View {
                 MacSummariesSegmentControl()
             }
         }
-        .padding(.leading, 2)
+        // On the headings' and footnotes' edge (4 pt inside the cards'), so the pane has one text edge.
+        .padding(.leading, 4)
         .padding(.bottom, 4)
     }
 
@@ -313,7 +319,8 @@ struct MacSettingsSidebarWindow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 24)
+                .padding(.leading, Self.paneLeading)
+                .padding(.trailing, Self.paneTrailing)
                 .padding(.top, 22)
                 .padding(.bottom, 20)
             }

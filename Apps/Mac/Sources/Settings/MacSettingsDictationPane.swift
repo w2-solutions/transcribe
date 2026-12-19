@@ -85,6 +85,8 @@ struct MacDictationPrivacyLink: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { shown.toggle() } label: {
                 Text(Self.title).font(.system(size: 12)).foregroundStyle(DS.Colour.accentText)
+                    // A 28 pt click target round the one line, without moving anything.
+                    .padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
             }
             .buttonStyle(.plain)
             .accessibilityValue(shown ? "expanded" : "collapsed")

@@ -194,6 +194,8 @@ private enum NameSheetMetrics {
     static let primaryHeight: CGFloat = 32
     static let linkHeight: CGFloat = 28
     static let bodyText: CGFloat = 13
+    /// The Mac's headings, labels and notes start on the cards' own edge (M-NameSheet).
+    static let labelInset: CGFloat = 0
     #else
     static let titleSize: CGFloat = 24
     static let closeDisc: CGFloat = 32
@@ -208,6 +210,8 @@ private enum NameSheetMetrics {
     static let primaryHeight: CGFloat = 52
     static let linkHeight: CGFloat = 44
     static let bodyText: CGFloat = 15
+    /// The iPhone's headings, labels and notes sit a little inside the cards' rounded edge (P-Name).
+    static let labelInset: CGFloat = 4
     #endif
     /// The chips' touch height (44 on the iPhone, where the drawing is 40; the Mac's pointer needs no more).
     static var chipHit: CGFloat { max(chipHeight, DS.Space.hit) }
@@ -284,14 +288,14 @@ private struct NameSpeakerForm: View {
     private var formScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                header.padding(.horizontal, 4)
+                header.padding(.horizontal, M.labelInset)
                 if let prompt = model.askPrompt {
                     // The suggested voice was learned on another device (§7): say why this is only a question.
                     Text(prompt)
                         .scaledFont(size: 14, relativeTo: .subheadline)
                         .foregroundStyle(DS.Colour.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, M.labelInset)
                         .accessibilityIdentifier(AX.NameSpeaker.askPrompt)
                 }
                 if !model.clips.isEmpty {
@@ -346,7 +350,7 @@ private struct NameSpeakerForm: View {
             .scaledFont(size: 14, relativeTo: .subheadline)
             .foregroundStyle(DS.Colour.secondary)
             .padding(.top, 4)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, M.labelInset)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(note)
             .accessibilityValue(note)
@@ -385,8 +389,10 @@ private struct NameSpeakerForm: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, -6)
-                .padding(.trailing, -6)
+                // The hit area is larger than the disc: pulled out by the difference, so the disc itself ends on the
+                // header's top and trailing edges (on the Mac the cards' edge, M-NameSheet).
+                .padding(.top, -(DS.Space.hit - M.closeDisc) / 2)
+                .padding(.trailing, -(DS.Space.hit - M.closeDisc) / 2)
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier(AX.NameSpeaker.closeButton)
             }
@@ -504,7 +510,7 @@ private struct NameSpeakerForm: View {
                 Text(error)
                     .font(DS.Typo.meta)
                     .foregroundStyle(DS.Colour.destructive)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, M.labelInset)
             }
         }
     }
@@ -693,6 +699,8 @@ private struct NameSpeakerForm: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("Remember this voice", isOn: rememberBinding)
                 .labelsHidden()
+                // A switch on the Mac too (M-NameSheet); its own default there is a checkbox.
+                .toggleStyle(.switch)
                 .tint(DS.Colour.accent)
                 .disabled(!model.rememberEnabled)
                 .accessibilityIdentifier(AX.NameSpeaker.rememberToggle)
@@ -713,12 +721,9 @@ private struct NameSpeakerForm: View {
 
     private var saveButton: some View {
         Button(action: save) {
-            Text(model.saveTitle)
-                .scaledFont(size: 17, weight: .semibold, relativeTo: .body)
+            saveLabel
                 .foregroundStyle(DS.Colour.onAccent)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, minHeight: M.primaryHeight)
                 .background(Capsule(style: .continuous).fill(DS.Colour.accent.opacity(model.canSave ? 1 : 0.35)))
                 .contentShape(Capsule())
         }
@@ -727,34 +732,58 @@ private struct NameSpeakerForm: View {
         .accessibilityIdentifier(AX.NameSpeaker.saveButton)
     }
 
-    /// The Mac's bar under the form: Save, then Not Now and Discard Voice with its note.
+    /// The iPhone's Save fills the sheet's width at 17 pt (P-Name). The Mac's is a pill as wide as its words, in the
+    /// Mac's 13 pt button type, at the trailing end of the bar (M-NameSheet).
+    @ViewBuilder private var saveLabel: some View {
+        #if os(macOS)
+        Text(model.saveTitle)
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 16)
+            .frame(minHeight: M.primaryHeight)
+        #else
+        Text(model.saveTitle)
+            .scaledFont(size: 17, weight: .semibold, relativeTo: .body)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: M.primaryHeight)
+        #endif
+    }
+
+    #if os(macOS)
+    /// The Mac's bar under the form (M-NameSheet): Not Now and Save at its trailing end; then, under a hairline,
+    /// Discard Voice's note with its pill at the trailing end.
     private var buttons: some View {
-        VStack(spacing: 2) {
-            saveButton
+        VStack(spacing: 10) {
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                notNowButton
+                saveButton
+            }
             if let discardError {
                 discardErrorText(discardError)
             }
             if offersDiscard {
-                HStack(spacing: 0) {
-                    notNowButton
-                    textButton(NameSpeakerCopy.discardTitle, colour: DS.Colour.destructive, action: discard)
-                        .accessibilityIdentifier(AX.NameSpeaker.discardButton)
+                Divider()
+                HStack(alignment: .center, spacing: 12) {
+                    Text(model.discardNote)
+                        .scaledFont(size: 12, relativeTo: .caption)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier(AX.NameSpeaker.discardNote)
+                    Button(action: discard) {
+                        Text(NameSpeakerCopy.discardTitle)
+                    }
+                    .buttonStyle(PillButtonStyle(.destructive))
+                    .accessibilityLabel(NameSpeakerCopy.discardTitle)
+                    .accessibilityIdentifier(AX.NameSpeaker.discardButton)
                 }
-                Text(model.discardNote)
-                    .scaledFont(size: 12, relativeTo: .caption)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier(AX.NameSpeaker.discardNote)
-            } else {
-                notNowButton
             }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 16)
     }
+    #endif
 
     private func discardErrorText(_ message: String) -> some View {
         Text(message)
@@ -801,6 +830,9 @@ private struct NameSpeakerForm: View {
             .accessibilityValue(moreOpen ? "Open" : "Closed")
             .accessibilityIdentifier(AX.NameSpeaker.moreOptions)
         }
+        // Each button's touch area reaches 8 pt past its words: pulled out so "Not now" starts under the labels above
+        // it, and the chevron ends as far inside the cards' other edge.
+        .padding(.horizontal, M.labelInset - 8)
     }
 
     private static let moreOptionsTitle = "More options"
@@ -869,11 +901,14 @@ private struct NameSpeakerForm: View {
     }
 
     private func textButton(_ title: String, colour: Color, action: @escaping () -> Void) -> some View {
+        // As wide as its words and as tall as Save beside it, in the Mac's 13 pt button type (M-NameSheet).
         Button(action: action) {
             Text(title)
-                .scaledFont(size: 16, relativeTo: .callout)
+                .scaledFont(size: M.bodyText, weight: .medium, relativeTo: .callout)
                 .foregroundStyle(colour)
-                .frame(maxWidth: .infinity, minHeight: M.linkHeight)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: M.primaryHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -949,13 +984,25 @@ private struct NameSpeakerForm: View {
         }
     }
 
-    private func sectionLabel(_ text: String) -> some View {
+    /// "Listen", "Name", "Saved people". On the Mac small capitals, as the inspector's headings beside the sheet are
+    /// (`InspectorSectionHeading`; M-NameSheet); VoiceOver reads the words as written.
+    @ViewBuilder private func sectionLabel(_ text: String) -> some View {
+        #if os(macOS)
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.5)
+            .foregroundStyle(DS.Colour.secondary)
+            .padding(.top, 8)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isHeader)
+        #else
         Text(text)
             .scaledFont(size: 13, weight: .semibold, relativeTo: .footnote)
             .foregroundStyle(DS.Colour.secondary)
             .padding(.top, 8)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, M.labelInset)
             .accessibilityAddTraits(.isHeader)
+        #endif
     }
 }
 
