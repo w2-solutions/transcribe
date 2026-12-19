@@ -3,6 +3,7 @@ import SwiftUI
 import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
+import TranscribeMCPHost
 import UniformTypeIdentifiers
 
 /// The first-launch pane (glass build of 2026-12-19, board M-FirstLaunch), in the detail pane while there is nothing

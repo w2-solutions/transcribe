@@ -6,7 +6,7 @@ import TranscribeCore
 /// The Mac transcript's inspector: its tabs and remembered state, and the Info tab's people, sections and source.
 @Suite("TranscriptInspector")
 struct TranscriptInspectorTests {
-    @Test func tabsAndTheDefaultState() {
+    @Test @MainActor func tabsAndTheDefaultState() {
         #expect(TranscriptInspectorTab.allCases.map(\.title) == ["Summary", "Info", "Chat"])
         #expect(TranscriptInspectorTab.allCases.map(\.rawValue) == ["summary", "info", "chat"])
         #expect(TranscriptInspectorState() == TranscriptInspectorState(isOpen: true, tab: .summary))

@@ -89,7 +89,7 @@ struct MacSidebarModelTests {
         #expect(MacHomeLayout.listMin == 260 && MacHomeLayout.paneMin == 400)
     }
 
-    @Test func aNarrowWindowDropsTheInspectorThenTheSidebar() {
+    @Test @MainActor func aNarrowWindowDropsTheInspectorThenTheSidebar() {
         typealias Fit = MacHomeLayout.Fit
         func fit(_ width: CGFloat, list: CGFloat = 260, sidebar: Bool = true, inspector: Bool = true) -> Fit {
             MacHomeLayout.fit(windowWidth: width, listWidth: list, wantsSidebar: sidebar, wantsInspector: inspector)

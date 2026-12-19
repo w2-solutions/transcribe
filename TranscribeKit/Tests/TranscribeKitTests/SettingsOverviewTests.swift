@@ -348,6 +348,7 @@ struct SettingsOverviewTests {
         #expect(Self.row(.about, mac)?.shortState == "0.8.0", "no update waiting: the version")
         mac.appVersion = ""
         #expect(Self.row(.about, mac)?.shortState == nil)
+        mac.appVersion = "0.8.0"
         mac.build = ""
         #expect(Self.row(.about, mac)?.state == "0.8.0")
         #expect(SettingsOverview.versionWithBuild(Self.mac()) == "0.8.0 (412)")
