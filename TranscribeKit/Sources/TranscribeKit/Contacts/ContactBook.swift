@@ -88,6 +88,19 @@ public final class ContactBook {
         try? store.profileID(linkedTo: identifier)
     }
 
+    // MARK: New Contact…
+
+    /// Saves a new contact to Contacts, asking for access first when it was never asked, and returns it as Contacts
+    /// holds it. Throws `NewContactError.accessDenied` when access is off.
+    public func createContact(_ draft: NewContactDraft) async throws -> ContactCard {
+        if access.authorization == .notDetermined { await requestAccess() }
+        authorization = access.authorization
+        guard authorization == .full || authorization == .limited else { throw NewContactError.accessDenied }
+        let card = try access.createContact(draft)
+        revision += 1
+        return card
+    }
+
     // MARK: Linking (device only)
 
     /// Links `identifier` to the voice (any other voice linked to it lets it go, in the same save), here and, through

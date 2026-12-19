@@ -102,6 +102,8 @@ struct ContactsReleaseTests {
         #expect(settings.contains("ContactInvitesRelease.isOn ? InviteLink.url(forShare: url) : nil"),
                 "Copy Invite Link hands out the w2solutions.ai form only with invites on")
         #expect(!settings.contains("InviteLink.url(forShare: url) ?? url"))
+        #expect(settings.contains("env.contacts != nil && ContactInvitesRelease.isOn"),
+                "Settings → Sharing's Add from Contacts… and New Contact…")
     }
 
     /// Both apps ask for Contacts in every configuration, and both say that only a fingerprint syncs (V12); the iPhone's
@@ -118,6 +120,7 @@ struct ContactsReleaseTests {
         }
         for line in lines {
             #expect(line.contains("helps you invite people to recordings you share"), "invites on both apps")
+            #expect(line.contains("adding someone new to Contacts when you ask"), "New Contact… writes to Contacts")
         }
     }
 

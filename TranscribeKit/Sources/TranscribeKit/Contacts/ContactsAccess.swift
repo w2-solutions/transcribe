@@ -76,6 +76,9 @@ public protocol ContactsAccess: AnyObject {
     /// Every contact Transcribe may read, with no cap and in no order (V12: `ContactBook.reconcile()` looks for the
     /// contact a synced link's fingerprints name). Read only when a link from another device is still unresolved here.
     func everyContact() -> [ContactCard]
+    /// Saves a new contact to Contacts (New Contact…, `NewContactDraft`) and returns it as Contacts now holds it. Needs
+    /// access (limited is enough: a contact the app creates joins what it may read); throws `NewContactError`.
+    func createContact(_ draft: NewContactDraft) throws -> ContactCard
     /// True for the real Contacts: picking uses Apple's pickers and "Edit in Contacts…" opens Apple's contact view.
     /// False for the fake: picking shows Transcribe's own list and there is no contact view.
     var usesSystemPicker: Bool { get }

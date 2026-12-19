@@ -55,6 +55,20 @@ public final class FakeContacts: ContactsAccess {
         return readable
     }
 
+    /// New Contact…: adds the contact (and, with limited access, to what Transcribe may read).
+    public func createContact(_ draft: NewContactDraft) throws -> ContactCard {
+        guard authorization == .full || authorization == .limited else { throw NewContactError.accessDenied }
+        created += 1
+        let card = draft.card(identifier: "fake-contact-new-\(created)")
+        people.append(card)
+        if authorization == .limited { limitedTo.insert(card.identifier) }
+        onChange?()
+        return card
+    }
+
+    /// How many contacts `createContact` made.
+    public private(set) var created = 0
+
     /// How many times `everyContact()` was read (a link that found no contact is not looked for again each sync).
     public private(set) var everyContactReads = 0
 

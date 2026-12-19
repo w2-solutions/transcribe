@@ -346,6 +346,11 @@ enum AX {
         /// A person row, in people order: label is the person's name and subtitle, value the status ("Accepted").
         static func person(_ i: Int) -> String { "sharing.person.\(i)" }
         static let addPerson = "sharing.addPerson"
+        /// Contacts first (2026-12-19): "Add from Contacts…", "New Contact…" and the line under them; `addPerson` is then
+        /// the quiet "Add Without a Contact…".
+        static let addFromContacts = "sharing.addFromContacts"
+        static let newContact = "sharing.newContact"
+        static let contactsNote = "sharing.contactsNote"
         /// A sender row of "Shared with me", in sender order, and its Stop Receiving….
         static func sender(_ i: Int) -> String { "sharing.sender.\(i)" }
         static func senderLeave(_ i: Int) -> String { "sharing.sender.\(i).leave" }
