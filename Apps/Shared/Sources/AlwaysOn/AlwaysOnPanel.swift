@@ -33,6 +33,11 @@ extension AlwaysOnController {
 /// detent (from the Now card, or the old Library's pill) and a Mac popover (from the Now card, or the old sidebar chip).
 /// Only the layout changed in 2.2: the wording, the behaviour and every test id are as before.
 ///
+/// Issue #109 (2026-12-19): a line by the save buttons says how far back the buffer reaches and that a save is a copy
+/// (`saveButtonsNote`); the Mac adds Choose Span… (`AlwaysOnSpanSheet`); Turn Off asks first while the buffer holds
+/// unsaved sound and Keep going is off (`alwaysOnTurnOffQuestion`). Opened from Settings' Save… while always-on is off
+/// with its sound kept, it shows only the saves (no Keep going, no Turn Off).
+///
 /// The buttons and the Keep going switch are disabled while a save runs, and the status's second line reads "Saving…".
 /// A save's toast shows inside the panel, where the user acted, at its bottom edge (clear of Close); Open (`onOpen`)
 /// closes the panel first.
@@ -43,6 +48,10 @@ struct AlwaysOnPanel: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var isTurningOff = false
+    /// The held sound the turn-off question names, while it is asked.
+    @State private var offQuestion: TimeInterval?
+    /// Mac: Choose Span…'s sheet.
+    @State private var isChoosingSpan = false
     /// What is typed in the "Last N min" field (digits only; `CustomSave` reads it).
     @State private var customMinutes = ""
     @FocusState private var customFocused: Bool
@@ -64,15 +73,26 @@ struct AlwaysOnPanel: View {
                         .padding(.top, 8)
                 }
                 saveButtons(alwaysOn)
+                if alwaysOn.allowsSaving, alwaysOn.keepGoingFrom == nil, !alwaysOn.saveChoiceValues.isEmpty {
+                    ListFootnote(AlwaysOnCopy.saveButtonsNote(window: alwaysOn.window), id: AX.AlwaysOn.saveNote)
+                        .padding(.top, 8)
+                }
+                #if os(macOS)
+                if alwaysOn.allowsSaving, alwaysOn.spanBounds != nil {
+                    chooseSpanButton(alwaysOn)
+                }
+                #endif
                 controlsCard(alwaysOn)
-                ListFootnote(AlwaysOnCopy.keepGoingFootnote(since: alwaysOn.keepGoingFrom),
-                             id: AX.AlwaysOn.keepGoingFootnote)
-                    .padding(.top, 8)
+                if env.settings.alwaysOn {
+                    ListFootnote(AlwaysOnCopy.keepGoingFootnote(window: alwaysOn.window, platform: alwaysOn.platform),
+                                 id: AX.AlwaysOn.keepGoingFootnote)
+                        .padding(.top, 8)
+                }
                 if let footnote = AlwaysOnCopy.backgroundProcessingFootnote(platform: alwaysOn.platform) {
                     ListFootnote(footnote, id: AX.AlwaysOn.backgroundFootnote)
                         .padding(.top, 8)
                 }
-                turnOffCard(alwaysOn)
+                if env.settings.alwaysOn { turnOffCard(alwaysOn) }
             }
             .padding(.horizontal, Self.inset)
             .padding(.top, Self.inset)
@@ -85,6 +105,12 @@ struct AlwaysOnPanel: View {
             dismiss()
             onOpen(id)
         })
+        .alwaysOnTurnOffQuestion($offQuestion, window: env.alwaysOn.window) { choice in
+            turnOff(keepBuffer: choice.keepsBuffer)
+        }
+        #if os(macOS)
+        .sheet(isPresented: $isChoosingSpan) { AlwaysOnSpanSheet() }
+        #endif
         .task {
             while !Task.isCancelled {
                 env.alwaysOn.refreshBuffer()
@@ -186,7 +212,7 @@ struct AlwaysOnPanel: View {
         let choices = alwaysOn.saveChoiceValues
         // A stopped microphone (denied, missing, a session that cannot mix) leaves this copy's buffer on disk, still
         // pruned, so what it holds stays savable; only another copy's buffer, or none in this build, offers nothing.
-        if !alwaysOn.status.allowsSaving {
+        if !alwaysOn.allowsSaving {
             EmptyView()
         } else if choices.isEmpty {
             Text(AlwaysOnCopy.nothingToSave.text)
@@ -237,14 +263,20 @@ struct AlwaysOnPanel: View {
     /// One white list card: "Last [ 10 ] min" with Save (when a custom number is offered), then the Keep going switch.
     private func controlsCard(_ alwaysOn: AlwaysOnController) -> some View {
         let choices = alwaysOn.saveChoiceValues
-        let offersCustom = alwaysOn.status.allowsSaving && CustomSave.isOffered(choices)
-        return ListCard {
-            if offersCustom {
-                customSaveRow(alwaysOn, choices: choices)
+        let offersCustom = alwaysOn.allowsSaving && CustomSave.isOffered(choices)
+        // While always-on is off (the panel opened from Settings' Save… over sound it kept), Keep going is not offered.
+        let showsKeepGoing = env.settings.alwaysOn || alwaysOn.keepGoingFrom != nil
+        return Group {
+            if offersCustom || showsKeepGoing {
+                ListCard {
+                    if offersCustom {
+                        customSaveRow(alwaysOn, choices: choices)
+                    }
+                    if showsKeepGoing { keepGoingRow(alwaysOn) }
+                }
+                .padding(.top, 12)
             }
-            keepGoingRow(alwaysOn)
         }
-        .padding(.top, 12)
     }
 
     /// "Last [ 10 ] min" and Save: any number of minutes up to what the buffer holds. Save is enabled only for a
@@ -318,8 +350,8 @@ struct AlwaysOnPanel: View {
     private func keepGoingRow(_ alwaysOn: AlwaysOnController) -> some View {
         // Off always works where the buffer is this copy's (that saves what it kept), as in the menu bar; on only where
         // always-on can run.
-        let enabled = !alwaysOn.isSaving && !isTurningOff && alwaysOn.status.allowsSaving
-            && (alwaysOn.keepGoingFrom != nil || !alwaysOn.status.isUnavailable)
+        let enabled = !alwaysOn.isSaving && !isTurningOff && alwaysOn.allowsSaving
+            && (alwaysOn.keepGoingFrom != nil || (!alwaysOn.status.isUnavailable && env.settings.alwaysOn))
         return Toggle(isOn: Binding(get: { alwaysOn.keepGoingFrom != nil },
                                     set: { on in Task { await env.alwaysOn.setKeepGoing(on) } })) {
             Text(AlwaysOnCopy.keepGoingTitle)
@@ -371,15 +403,46 @@ struct AlwaysOnPanel: View {
         Task { await alwaysOn.save(choice) }
     }
 
-    /// Off at once; when Keep going holds audio, that is saved first (its toast shows where the user is next). If
-    /// that save fails, always-on still turns off; what Keep going kept is kept for another try, and the toast says so.
+    /// While the buffer holds sound that isn't saved and Keep going is off, asks first (Keep Until It Expires, Delete
+    /// Now, Cancel; issue #109); otherwise off at once. When Keep going holds audio, that is saved first (its toast
+    /// shows where the user is next). If that save fails, always-on still turns off; what Keep going kept is kept for
+    /// another try, and the toast says so.
     private func turnOff() {
+        guard !isTurningOff else { return }
+        if let held = env.alwaysOn.turnOffQuestionSeconds() {
+            offQuestion = held
+        } else {
+            turnOff(keepBuffer: false)
+        }
+    }
+
+    private func turnOff(keepBuffer: Bool) {
         guard !isTurningOff else { return }
         isTurningOff = true
         Task {
             defer { isTurningOff = false }
-            await env.alwaysOn.disable()
+            await env.alwaysOn.disable(keepBuffer: keepBuffer)
             if !env.settings.alwaysOn { dismiss() }
         }
     }
+
+    #if os(macOS)
+    /// Mac: "Choose Span…", under the save buttons: any span of what the buffer holds, picked by its start and end.
+    private func chooseSpanButton(_ alwaysOn: AlwaysOnController) -> some View {
+        Button { isChoosingSpan = true } label: {
+            Text(AlwaysOnCopy.chooseSpan)
+                .font(Self.saveFont)
+                .foregroundStyle(DS.Colour.accentText)
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.saveHeight)
+                .background(RoundedRectangle(cornerRadius: Self.saveRadius, style: .continuous)
+                    .fill(DS.Colour.accentFill))
+                .contentShape(RoundedRectangle(cornerRadius: Self.saveRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(alwaysOn.isSaving || isTurningOff)
+        .padding(.top, 8)
+        .accessibilityIdentifier(AX.AlwaysOn.chooseSpan)
+    }
+    #endif
 }

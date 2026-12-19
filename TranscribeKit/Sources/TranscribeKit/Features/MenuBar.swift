@@ -103,8 +103,10 @@ public enum MenuBarCopy {
     public static let keepGoing = "Keep Going"
     public static let turnOffAlwaysOn = "Turn Off Always-On"
 
-    /// "Save Last 5 Minutes", "Save Last 15 Minutes", "Save Last Hour", "Save All 7 Minutes".
+    /// "Save Last 5 Minutes", "Save Last 15 Minutes", "Save Last Hour", "Save All 7 Minutes"; with the Mac's longer
+    /// window, "Save All 14 h".
     public static func saveTitle(_ choice: SaveChoiceValue) -> String {
+        if choice.all, choice.minutes > 60 { return "Save All \(AlwaysOnCopy.longSpan(Double(choice.minutes) * 60))" }
         if choice.all { return "Save All \(minutes(choice.minutes, capital: true))" }
         return choice.minutes == 60 ? "Save Last Hour" : "Save Last \(minutes(choice.minutes, capital: true))"
     }
@@ -115,9 +117,10 @@ public enum MenuBarCopy {
                    tone: .neutral, seconds: 2.5)
     }
 
-    /// The HUD after Save All: "Saved all 7 minutes".
+    /// The HUD after Save All: "Saved all 7 minutes", "Saved all 14 h".
     public static func savedAll(minutes n: Int) -> HUDMessage {
-        HUDMessage(symbol: "ear", title: "Saved all \(minutes(n, capital: false))", tone: .neutral, seconds: 2.5)
+        let what = n > 60 ? AlwaysOnCopy.longSpan(Double(n) * 60) : minutes(n, capital: false)
+        return HUDMessage(symbol: "ear", title: "Saved all \(what)", tone: .neutral, seconds: 2.5)
     }
 
     /// The HUD after an always-on item of the menu (a Save item, Keep Going turned off, Turn Off Always-On) chosen

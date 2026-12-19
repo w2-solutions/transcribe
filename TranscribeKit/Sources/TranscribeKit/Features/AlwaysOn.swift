@@ -341,7 +341,8 @@ public enum AlwaysOnNotice {
     }
 }
 
-/// A save choice as plain values (`SaveChoice` in TranscribeCore): the last `minutes`, or all `minutes` buffered.
+/// A save choice as plain values (`SaveChoice` in TranscribeCore): the last `minutes`, or all `minutes` buffered. (A
+/// chosen span, `SaveChoice.span`, is never a button: it is saved from the Mac panel's Choose Span….)
 public struct SaveChoiceValue: Sendable, Equatable, Hashable {
     public var minutes: Int
     public var all: Bool
@@ -367,11 +368,11 @@ public enum CustomSave {
 
     /// The field is offered from this many buffered minutes: with one, "All 1 min" is the only save there is.
     public static let minOffered = 2
-    /// The most characters the field takes (the buffer never holds more than 60 minutes).
-    public static let maxDigits = 3
+    /// The most characters the field takes: the Mac's longest window holds 10,080 minutes (7 days).
+    public static let maxDigits = 5
 
-    /// The most minutes a typed save can ask for: All's N while the buffer reaches back under an hour, else 60. Nil
-    /// with nothing to save.
+    /// The most minutes a typed save can ask for: All's N whenever there is one (the reach, under an hour, or over it
+    /// with the Mac's longer window), else 60. Nil with nothing to save.
     public static func maxMinutes(_ choices: [SaveChoiceValue]) -> Int? {
         if let all = choices.first(where: \.all) { return all.minutes }
         return choices.map(\.minutes).max()
@@ -407,6 +408,16 @@ public enum CustomSave {
         if minutes == max, let all = choices.first(where: \.all) { return .valid(all) }
         return .valid(.last(minutes))
     }
+}
+
+/// The answer to the question when always-on is turned off while it holds unsaved sound (issue #109): Keep Until It
+/// Expires (the default) keeps it, pruned by the window, until it expires; Delete Now deletes it. Cancel leaves
+/// always-on on and is no case.
+public enum AlwaysOnOffChoice: Sendable, Equatable {
+    case keep, delete
+
+    /// `AlwaysOnController.disable(keepBuffer:)`.
+    public var keepsBuffer: Bool { self == .keep }
 }
 
 /// What the Mac menu bar item needs from always-on.

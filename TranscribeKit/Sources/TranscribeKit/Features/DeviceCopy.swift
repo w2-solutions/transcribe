@@ -57,6 +57,9 @@ public struct DeviceCopy: Sendable, Equatable {
     /// Always-on listening is on on this device (`settings.alwaysOn`): the built-in microphone stays on and the last hour
     /// of sound is kept, so no privacy line may say the app listens only while recording.
     public var alwaysOn: Bool
+    /// Mac only: how long always-on keeps sound ("Keep sound for", `settings.alwaysOnWindow`; issue #109), so the
+    /// always-on sentence never says the last hour where this Mac keeps a day or 7 days. The iPhone keeps an hour.
+    public var alwaysOnWindow: AlwaysOnWindow
     /// iPhone only: this build's speech models are not files in the app but a download from Apple (the asset pack,
     /// `.claude/rules/iphone-models-pack.md`), so no line may say that nothing is downloaded. Ignored on the Mac.
     public var modelsDownloaded: Bool
@@ -74,7 +77,7 @@ public struct DeviceCopy: Sendable, Equatable {
     public init(platform: DevicePlatform = .current, syncOn: Bool = false, cloudCopyKept: Bool = false, claudeOn: Bool = false,
                 updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false,
                 modelsDownloaded: Bool = false, sharingPeople: Int = 0, sharesAudio: Bool = false,
-                receivesShares: Bool = false) {
+                receivesShares: Bool = false, alwaysOnWindow: AlwaysOnWindow = .hour) {
         self.platform = platform
         self.syncOn = syncOn
         self.cloudCopyKept = cloudCopyKept && !syncOn
@@ -83,6 +86,7 @@ public struct DeviceCopy: Sendable, Equatable {
         self.macAudio = macAudio
         self.audioSyncOn = audioSyncOn && syncOn
         self.alwaysOn = alwaysOn
+        self.alwaysOnWindow = platform == .mac ? alwaysOnWindow : .hour
         self.modelsDownloaded = modelsDownloaded
         self.sharingPeople = syncOn || self.cloudCopyKept ? max(0, sharingPeople) : 0
         self.sharesAudio = sharesAudio && self.sharingPeople > 0
@@ -425,7 +429,8 @@ public struct DeviceCopy: Sendable, Equatable {
     /// branch's first statement (after the Mac audio sentence), before any closing absolute. Keep going counts as saving.
     private var alwaysOnLine: String {
         guard alwaysOn else { return "" }
-        return " With always-on, the built-in microphone stays on and the last hour of sound is kept on this \(noun) only. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it. Unsaved sound is never transcribed, synced or shared; what you save, including what Keep going saves, becomes a normal recording."
+        let kept = AlwaysOnCopy.windowNoun(alwaysOnWindow)
+        return " With always-on, the built-in microphone stays on and the last \(kept) of sound \(alwaysOnWindow == .week ? "are" : "is") kept on this \(noun) only. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it. Unsaved sound is never transcribed, synced or shared; what you save, including what Keep going saves, becomes a normal recording."
     }
 
     /// The summaries sentence of the privacy explanation, in every branch, right after the always-on sentence and before

@@ -8,6 +8,9 @@ public struct AlwaysOnToast: Sendable, Equatable, Identifiable {
     public enum Kind: Sendable, Equatable {
         /// Save Last N or Save All.
         case saved(SaveChoiceValue)
+        /// Choose Span… (Mac): a span the user picked, saved as one recording, or as `parts` recordings when it holds
+        /// more than 3 h of audio.
+        case savedSpan(parts: Int)
         /// Keep going saved a part (3 h, or before a break of an hour) and carries on.
         case keepGoingPart
         /// Keep going was turned off (or always-on with it) and saved what it kept.
@@ -52,6 +55,8 @@ public struct AlwaysOnToast: Sendable, Equatable, Identifiable {
         switch kind {
         case .saved(let choice):
             AlwaysOnCopy.toastSaved(choice, audioSeconds: audioSeconds, missedSeconds: missedSeconds)
+        case .savedSpan(let parts):
+            AlwaysOnCopy.toastSavedSpan(audioSeconds: audioSeconds, missedSeconds: missedSeconds, parts: parts)
         case .keepGoingPart: AlwaysOnCopy.toastKeepGoingPart(audioSeconds: audioSeconds)
         case .keepGoingEnded: AlwaysOnCopy.toastKeepGoingEnded(audioSeconds: audioSeconds)
         case .nothingToSave: AlwaysOnCopy.nothingToSave
@@ -79,8 +84,14 @@ public final class AlwaysOnController: CaptureStandby {
     public private(set) var keepGoingFrom: Date?
     /// Audio Keep going holds now.
     public private(set) var keptSeconds: TimeInterval = 0
-    /// How far back the rolling buffer reaches (at most an hour), for "Listening · last 48 min".
+    /// How far back the rolling buffer reaches (at most the window: an hour, or the Mac's "Keep sound for"), for
+    /// "Listening · last 48 min".
     public private(set) var bufferedSeconds: TimeInterval = 0
+    /// What the buffer holds, for Settings' "Holding 14 h · 520 MB · oldest yesterday 9:05 am" and the turn-off
+    /// question. Empty while the buffer is not this copy's.
+    public private(set) var summary = BufferSummary(audioSeconds: 0, bytes: 0, oldest: nil)
+    /// The span Choose Span… may pick from (Mac panel): the oldest kept sound to the anchor; nil with nothing kept.
+    public private(set) var spanBounds: ClosedRange<Date>?
     /// The save buttons for the buffer as it is now (none: "Nothing to save yet").
     public private(set) var saveChoices: [SaveChoice] = []
     /// The last save's toast; the UI clears it when it goes. Hosts show it only while it is fresh (`isFresh`), so one
@@ -131,6 +142,10 @@ public final class AlwaysOnController: CaptureStandby {
     @ObservationIgnored private let otherCopyRunningCheck: @MainActor () -> Bool
     @ObservationIgnored private let pausePlayback: @MainActor () -> Void
     @ObservationIgnored private let isPlaying: @MainActor () -> Bool
+    /// Mac: the Apple Lossless codec closed segments are compressed with (`SegmentCompressor`), and saves read them
+    /// through. Nil on the iPhone and in most tests: segments stay WAV.
+    @ObservationIgnored private let codec: (any SegmentCodec)?
+    @ObservationIgnored private let compressor: SegmentCompressor?
 
     // MARK: Facts
 
@@ -176,6 +191,9 @@ public final class AlwaysOnController: CaptureStandby {
     @ObservationIgnored private var savesRunning = 0
     @ObservationIgnored private var keepGoingTask: Task<Void, Never>?
     @ObservationIgnored private var keepGoingAgain = false
+    /// The compression of closed segments now running (on the save chain, so it never meets a save or Delete All).
+    @ObservationIgnored private var compressTask: Task<Void, Never>?
+    @ObservationIgnored private var compressAgain = false
     /// The try at saving what Keep going kept after always-on was turned off (`saveHeldAfterOff`).
     @ObservationIgnored private var heldSaveTask: Task<Void, Never>?
     /// The `keepFrom` whose due part last failed with its toast shown. The automatic retries of that part (every segment
@@ -237,13 +255,15 @@ public final class AlwaysOnController: CaptureStandby {
                 otherCopyRunning: @escaping @MainActor () -> Bool = { false },
                 pausePlayback: @escaping @MainActor () -> Void = {},
                 isPlaying: @escaping @MainActor () -> Bool = { false },
-                notifier: (any AlwaysOnNotifying)? = nil) {
+                notifier: (any AlwaysOnNotifying)? = nil, codec: (any SegmentCodec)? = nil) {
         self.engine = engine; self.store = store; self.coordinator = coordinator; self.paths = paths
         self.settings = settings; self.clock = clock; self.gate = gate; self.background = background
         self.conditions = conditions; self.timers = timers; self.platform = platform; self.inThisBuild = inThisBuild
         self.sessionModeOverride = sessionModeOverride; self.inFront = inFront
         self.otherCopyRunningCheck = otherCopyRunning; self.pausePlayback = pausePlayback; self.isPlaying = isPlaying
         self.notifier = notifier
+        self.codec = codec
+        self.compressor = codec.map { SegmentCompressor(directory: paths.alwaysOnDirectory, codec: $0) }
         keepGoingFrom = settings.alwaysOnKeepFrom
         conditionsGate.update(lowPower: conditions.lowPower, thermal: conditions.thermal, freeBytes: nil)
         status = AlwaysOnStatus.resolve(statusFacts)
@@ -290,6 +310,28 @@ public final class AlwaysOnController: CaptureStandby {
     /// retention rules (`pruneInherited`). The Mac leaves the folder alone: a Debug build there shares the container
     /// with /Applications/Transcribe.app.
     private var prunesInheritedBuffer: Bool { platform != .mac && !inThisBuild && settings.alwaysOn && !otherCopy }
+
+    /// Always-on was turned off with Keep Until It Expires (`disable(keepBuffer: true)`, issue #109): the microphone is
+    /// off, and the folder keeps what it held, pruned by the window (and the size cap), compressed on the Mac and
+    /// savable from Settings → Always-on, until it has all expired or Delete All. Turning always-on on again listens on
+    /// over it.
+    private var keepsBufferWhileOff: Bool {
+        !settings.alwaysOn && inThisBuild && !otherCopy && settings.alwaysOnKeptWhileOff
+    }
+
+    /// The buffer is this copy's to read, prune and save from: while the setting is on, or kept after off.
+    private var readsBuffer: Bool { ownsBuffer || keepsBufferWhileOff }
+
+    /// How long sound that was not saved is kept: the Mac's "Keep sound for" (`settings.alwaysOnWindow`), and always an
+    /// hour on the iPhone.
+    public var window: AlwaysOnWindow { platform == .mac ? settings.alwaysOnWindow : .hour }
+    private var windowSeconds: TimeInterval { window.seconds }
+
+    /// Always-on is off and keeps sound it held (Keep Until It Expires): Settings shows it with Save… and Delete All.
+    public var keepsSoundWhileOff: Bool { keepsBufferWhileOff && summary.audioSeconds > 0 }
+
+    /// Whether the buffer can be saved from: `AlwaysOnStatus.allowsSaving`, and also while off with sound kept.
+    public var allowsSaving: Bool { status.allowsSaving || (status == .off && keepsBufferWhileOff) }
 
     private var directory: URL { paths.alwaysOnDirectory }
 
@@ -647,6 +689,7 @@ public final class AlwaysOnController: CaptureStandby {
             // From any capture, even one being stopped: the file is complete.
             closed.insert(segment.name)
             prune()
+            compressClosedSegments()
             checkKeepGoing()
             return
         }
@@ -742,6 +785,8 @@ public final class AlwaysOnController: CaptureStandby {
     public func enable() async {
         settings.alwaysOn = true
         settings.alwaysOnConsentShown = true
+        // Sound kept since the last Off is the buffer's again: listening carries on over it.
+        if settings.alwaysOnKeptWhileOff { settings.alwaysOnKeptWhileOff = false }
         if inThisBuild, !otherCopy { try? paths.prepareAlwaysOn() }
         var permission = await engine.microphonePermission()
         if permission == .undetermined {
@@ -763,18 +808,33 @@ public final class AlwaysOnController: CaptureStandby {
         refreshNumbers()
     }
 
+    /// Whether turning always-on off should ask first, and the sound the question names ("Always-on holds 3 h 20 min
+    /// of sound that isn't saved."; issue #109): the buffer is this copy's, holds `minSaveAudio` or more, and Keep going
+    /// is off (with it on, Off saves what it kept, so nothing would be lost). Reads the buffer again first, so the open
+    /// segment counts. Nil: turn off at once (`disable()`).
+    public func turnOffQuestionSeconds() -> TimeInterval? {
+        guard ownsBuffer, settings.alwaysOnKeepFrom == nil else { return nil }
+        refreshBuffer()
+        let held = summary.audioSeconds
+        return held + 1e-9 >= AlwaysOnBuffer.minSaveAudio ? held : nil
+    }
+
     /// The switch, the panel or the menu: off, always. If Keep going holds audio, that is saved first (its toast is
-    /// returned and set as `lastToast`). Then the capture stops and the unsaved buffer is deleted at once. If Keep
+    /// returned and set as `lastToast`). Then the capture stops. With `keepBuffer` false (Delete Now, and every Off
+    /// that asked nothing) the unsaved buffer is deleted at once; with it true (Keep Until It Expires) the buffer stays,
+    /// pruned by the window, and can still be saved or deleted from Settings → Always-on (`keepsSoundWhileOff`). If Keep
     /// going's save fails, always-on still turns off and the microphone closes, but what Keep going kept is not deleted:
-    /// only it stays, with `keepFrom`, and its save is tried again the next time Transcribe opens (`holdsAfterOff`);
-    /// the returned toast (`keepGoingNotSaved`) says so.
-    @discardableResult public func disable() async -> AlwaysOnToast? {
+    /// it stays, with `keepFrom`, and its save is tried again the next time Transcribe opens (`holdsAfterOff`); the
+    /// returned toast (`keepGoingNotSaved`) says so.
+    @discardableResult public func disable(keepBuffer: Bool = false) async -> AlwaysOnToast? {
         var toast: AlwaysOnToast?
         if settings.alwaysOnKeepFrom != nil, ownsBuffer {
             toast = await endKeepGoing(.turningOff)
         }
+        // Set before the setting goes off, so no prune or heartbeat in between reads the buffer as unowned.
+        if keepBuffer, inThisBuild, !otherCopy { settings.alwaysOnKeptWhileOff = true }
         settings.alwaysOn = false
-        Self.log.info("disabled")
+        Self.log.info("disabled (\(keepBuffer ? "buffer kept" : "buffer deleted", privacy: .public))")
         for token in [retryToken, backgroundRetryToken, heartbeatToken, wakeToken] { token?.cancel() }
         retryToken = nil; backgroundRetryToken = nil; heartbeatToken = nil; wakeToken = nil
         lastFailure = nil
@@ -794,15 +854,56 @@ public final class AlwaysOnController: CaptureStandby {
             refreshStatus()
             return toast
         }
-        if inThisBuild, !otherCopy {
-            // Keep going's save failed: what it kept stays for the next try, and nothing else.
-            if settings.alwaysOnKeepFrom != nil { keepOnlyHeld() } else { paths.removeAlwaysOn() }
+        if keepsBufferWhileOff {
+            // Keep Until It Expires: everything stays, Keep going's unsaved audio included, and is pruned from now on.
+            prune()
+            compressClosedSegments()
+            if launched { startHeartbeat() }
+        } else {
+            if inThisBuild, !otherCopy {
+                // Keep going's save failed: what it kept stays for the next try, and nothing else.
+                if settings.alwaysOnKeepFrom != nil { keepOnlyHeld() } else { paths.removeAlwaysOn() }
+            }
+            closed = []
+            refreshNumbers(segments: [])
         }
-        closed = []
-        refreshNumbers(segments: [])
         queueNotice(.clear)
         refreshStatus()
         return toast
+    }
+
+    /// Delete All (Settings → Always-on, after its confirmation): deletes every segment of the buffer now, save the one
+    /// the live capture is writing (rolled first, so it holds under a second) and any a save is reading. Not while Keep
+    /// going is on: turning it off saves what it kept. While off, nothing is left to keep afterwards, so the folder goes.
+    public func deleteAll() async {
+        await serialSave { [weak self] () -> Void in
+            guard let self, self.readsBuffer, self.settings.alwaysOnKeepFrom == nil else { return }
+            await self.rollLive()
+            let segments = BufferIndex.scan(self.directory).segments
+            let protected = self.pins.names.union(self.unconfirmed(segments).map(\.name))
+            let doomed = segments.map(\.name).filter { !protected.contains($0) }
+            BufferIndex.delete(names: doomed, in: self.directory)
+            self.closed.subtract(doomed)
+            Self.log.info("delete all: \(doomed.count, privacy: .public) segments")
+            if self.keepsBufferWhileOff {
+                self.settings.alwaysOnKeptWhileOff = false
+                self.paths.removeAlwaysOn()
+                self.closed = []
+                self.refreshNumbers(segments: [])
+            } else {
+                self.prune()
+            }
+        }
+        refreshStatus()
+    }
+
+    /// "Keep sound for" (Mac; the iPhone keeps an hour): the window from now on. A shorter one deletes what is older at
+    /// once. The UI shows the window consent sheet before raising it.
+    public func setWindow(_ new: AlwaysOnWindow) {
+        guard platform == .mac, new != settings.alwaysOnWindow else { return }
+        settings.alwaysOnWindow = new
+        Self.log.info("window \(new.rawValue, privacy: .public)")
+        if readsBuffer { prune() } else { refreshNumbers() }
     }
 
     /// Always-on is off with Keep going's audio unsaved (`holdsAfterOff`): every file but the segments Keep going holds
@@ -855,15 +956,22 @@ public final class AlwaysOnController: CaptureStandby {
             return
         }
         guard settings.alwaysOn else {
-            if holdsAfterOff {
+            if keepsBufferWhileOff {
+                // Kept at Off (Keep Until It Expires): repaired, compressed and pruned by the window like a live
+                // buffer, and Keep going's unsaved audio, if any, saved.
+                Self.log.info("always-on is off and keeps what it held until it expires")
+                prepareBuffer()
+                saveHeldAfterOff()
+            } else if holdsAfterOff {
                 BufferIndex.repairAll(directory)
                 keepOnlyHeld()
                 saveHeldAfterOff()
+                refreshNumbers(segments: [])
             } else {
                 paths.removeAlwaysOn()
                 setKeepFrom(nil)
+                refreshNumbers(segments: [])
             }
-            refreshNumbers(segments: [])
             refreshStatus()
             return
         }
@@ -880,6 +988,7 @@ public final class AlwaysOnController: CaptureStandby {
             Self.log.info("launch repair deleted \(repaired.count, privacy: .public) segments, \(unknown.count, privacy: .public) unknown files")
         }
         prune()
+        compressClosedSegments()
         checkKeepGoing()
     }
 
@@ -893,6 +1002,7 @@ public final class AlwaysOnController: CaptureStandby {
         await refreshNotificationPermission()
         refreshConditions()
         if settings.alwaysOn, inThisBuild || prunesInheritedBuffer { startHeartbeat() }
+        if keepsBufferWhileOff { startHeartbeat() }
         if platform != .mac, inBackground, settings.alwaysOn, settings.alwaysOnConsentShown, inThisBuild, !otherCopy {
             needsYou = .relaunched
             let old = status
@@ -918,14 +1028,13 @@ public final class AlwaysOnController: CaptureStandby {
             backgroundRetryToken?.cancel(); backgroundRetryToken = nil
             queueNotice(.clear)
             guard launched else { refreshStatus(); return }
-            if ownsBuffer {
+            if readsBuffer {
                 prune()
             } else if prunesInheritedBuffer {
                 pruneInherited(repair: false)
-            } else if platform != .mac {
-                // The Mac counts as in front at every activation: there the save is tried again at launch only.
-                saveHeldAfterOff()
             }
+            // The Mac counts as in front at every activation: there the save is tried again at launch only.
+            if platform != .mac, !ownsBuffer, !prunesInheritedBuffer { saveHeldAfterOff() }
             clearRetryableUnavailable()
             // A microphone that must be asked for first is asked by `refreshMicPermission`, which then reconciles: a
             // start now would fail as denied.
@@ -990,6 +1099,10 @@ public final class AlwaysOnController: CaptureStandby {
         settings.reloadAlwaysOn()
         if ownsBuffer {
             prepareBuffer()
+        } else if keepsBufferWhileOff {
+            prepareBuffer()
+            saveHeldAfterOff()
+            refreshStatus()
         } else {
             if holdsAfterOff {
                 keepOnlyHeld()
@@ -998,6 +1111,7 @@ public final class AlwaysOnController: CaptureStandby {
             refreshStatus()
         }
         if settings.alwaysOn, inThisBuild { startHeartbeat() }
+        if keepsBufferWhileOff { startHeartbeat() }
         reconcile(.launch)
     }
 
@@ -1009,14 +1123,22 @@ public final class AlwaysOnController: CaptureStandby {
 
     // MARK: Heartbeat and conditions
 
-    /// Every 60 s while the setting is on: prune, conditions, unknown files, retries, Keep going.
+    /// Every 60 s while the setting is on: prune, conditions, unknown files, retries, Keep going, compression. While
+    /// off with sound kept (`keepsBufferWhileOff`): prune and compression only, until nothing is left.
     public func heartbeat() {
         if launched, prunesInheritedBuffer { pruneInherited(repair: false) }
+        if launched, keepsBufferWhileOff {
+            BufferIndex.deleteUnknown(directory, now: clock.now)
+            prune()
+            compressClosedSegments()
+            return
+        }
         guard settings.alwaysOn, inThisBuild, launched else { return }
         refreshConditions()
         if ownsBuffer {
             BufferIndex.deleteUnknown(directory, now: clock.now)
             prune()
+            compressClosedSegments()
         }
         clearRetryableUnavailable()
         reconcile(.heartbeat)
@@ -1029,7 +1151,8 @@ public final class AlwaysOnController: CaptureStandby {
             guard let self else { return }
             self.heartbeatToken = nil
             self.heartbeat()
-            if self.settings.alwaysOn, self.inThisBuild || self.prunesInheritedBuffer { self.startHeartbeat() }
+            let on = self.settings.alwaysOn && (self.inThisBuild || self.prunesInheritedBuffer)
+            if on || self.keepsBufferWhileOff { self.startHeartbeat() }
         }
     }
 
@@ -1102,28 +1225,56 @@ public final class AlwaysOnController: CaptureStandby {
 
     // MARK: Saving
 
-    /// Saves the last N minutes (or everything buffered) as a recording. Allowed while a recording or a dictation
-    /// runs: it reads the files only. Sets `lastToast`.
+    /// Saves the last N minutes, everything kept, or a chosen span (the Mac's Choose Span…) as a recording; a span or
+    /// an All over 3 h of audio as several, as Keep going's parts are (`AlwaysOnSaver`). Allowed while a recording or a
+    /// dictation runs, and while always-on is off with its sound kept: it reads the files only. Sets `lastToast`.
     @discardableResult public func save(_ choice: SaveChoice) async -> AlwaysOnToast {
         let value = Self.value(choice)
         return await serialSave { [weak self] () -> AlwaysOnToast in
             guard let self else { return AlwaysOnToast(kind: .nothingToSave) }
-            guard self.ownsBuffer else { return self.show(AlwaysOnToast(kind: .nothingToSave)) }
+            guard self.readsBuffer else { return self.show(AlwaysOnToast(kind: .nothingToSave)) }
             self.beginSave(); defer { self.endSave() }
             await self.rollLive()
             let segments = BufferIndex.scan(self.directory).segments
-            let window = SaveChoices.window(for: choice, anchor: SpanPlanner.anchor(segments, now: self.clock.now))
+            let window = SaveChoices.window(for: choice, anchor: SpanPlanner.anchor(segments, now: self.clock.now),
+                                            window: self.windowSeconds)
             let toast: AlwaysOnToast
             do {
-                let saved = try await self.saver.save(from: window.from, to: window.to, detail: self.lastDetail)
-                toast = AlwaysOnToast(kind: .saved(value), recordingID: saved.id, audioSeconds: saved.plan.audioSeconds,
-                                      missedSeconds: SaveChoices.missedSeconds(saved.plan, choice: choice, window: window))
+                let saved = try await self.saveParts(from: window.from, to: window.to)
+                guard let first = saved.first else { throw AlwaysOnSaveError.nothingToSave }
+                let audio = saved.reduce(0) { $0 + $1.plan.audioSeconds }
+                let missed = SaveChoices.missedSeconds(Self.combined(saved.map(\.plan)), choice: choice, window: window)
+                // A chosen span, or an All saved in parts, is named by its length, not by the buttons' minutes.
+                let kind: AlwaysOnToast.Kind = Self.isSpan(choice) || saved.count > 1
+                    ? .savedSpan(parts: saved.count) : .saved(value)
+                toast = AlwaysOnToast(kind: kind, recordingID: first.id, audioSeconds: audio, missedSeconds: missed)
             } catch {
                 toast = Self.failureToast(error)
             }
             self.prune()
             return self.show(toast)
         }
+    }
+
+    /// A chosen span (`.span`), or an All over 3 h of audio, saved as consecutive recordings of at most 3 h each
+    /// (`SpanPlanner.parts`); anything else as one. Throws as `AlwaysOnSaver.save` does; parts saved before a failure
+    /// stay saved.
+    private func saveParts(from: Date, to: Date) async throws -> [AlwaysOnSaver.Saved] {
+        try await saver.saveParts(from: from, to: to, detail: lastDetail)
+    }
+
+    /// The plans of a save's parts as one, for `SaveChoices.missedSeconds`: the first's start, the last's end, all
+    /// their audio and gaps (the time between parts is not a gap: each part ends where the next starts).
+    static func combined(_ plans: [SpanPlan]) -> SpanPlan {
+        guard var plan = plans.first else { preconditionFailure("combined: no plans") }
+        for next in plans.dropFirst() {
+            plan.pieces += next.pieces
+            plan.audioSeconds += next.audioSeconds
+            plan.missedSeconds += next.missedSeconds + Swift.max(0, next.wallStart.timeIntervalSince(plan.wallEnd))
+            plan.wallEnd = Swift.max(plan.wallEnd, next.wallEnd)
+            plan.byteCount += next.byteCount
+        }
+        return plan
     }
 
     /// `save(_:)` from a plain choice (the menu bar).
@@ -1184,8 +1335,9 @@ public final class AlwaysOnController: CaptureStandby {
             self.heldFailureShown = nil
             Self.log.info("keep going off")
             self.prune()
-            // After off, nothing else is left to keep (unless always-on was turned on again meanwhile).
-            if why == .afterOff, !self.settings.alwaysOn, self.inThisBuild, !self.otherCopy {
+            // After off, nothing else is left to keep (unless always-on was turned on again meanwhile, or the buffer
+            // was kept at Off until it expires).
+            if why == .afterOff, !self.settings.alwaysOn, self.inThisBuild, !self.otherCopy, !self.keepsBufferWhileOff {
                 self.paths.removeAlwaysOn()
                 self.closed = []
                 self.refreshNumbers(segments: [])
@@ -1264,11 +1416,14 @@ public final class AlwaysOnController: CaptureStandby {
     /// Waits for every save and Keep going part queued so far (tests, and before deleting the buffer).
     func savesSettled() async {
         while true {
-            let keep = keepGoingTask, held = heldSaveTask
+            let keep = keepGoingTask, held = heldSaveTask, compress = compressTask
             await keep?.value
             await held?.value
+            await compress?.value
             await saveTail?.value
-            if keepGoingTask == nil, keep == nil, heldSaveTask == nil, held == nil { return }
+            if keepGoingTask == nil, keep == nil, heldSaveTask == nil, held == nil, compressTask == nil, compress == nil {
+                return
+            }
         }
     }
 
@@ -1283,7 +1438,7 @@ public final class AlwaysOnController: CaptureStandby {
 
     private var saver: AlwaysOnSaver {
         AlwaysOnSaver(store: store, coordinator: coordinator, paths: paths, settings: settings, conditions: conditions,
-                      pins: pins, checkpoint: saveCheckpoint)
+                      pins: pins, codec: codec, checkpoint: saveCheckpoint)
     }
 
     /// Runs `work` after every save queued before it.
@@ -1334,21 +1489,74 @@ public final class AlwaysOnController: CaptureStandby {
         if keepGoingFrom != date { keepGoingFrom = date }
     }
 
+    // MARK: Compression (Mac)
+
+    /// Mac: compresses every closed WAV segment to Apple Lossless (`SegmentCompressor`), on the save chain so it never
+    /// meets a save, a Keep going part or Delete All (a save plans from the names it scans). Never the open segment
+    /// (any segment the live capture has not reported closed) or a pinned one. Runs on every segment close, at launch
+    /// after repair and on the heartbeat, also while off with sound kept; calls while one runs ask for one more pass.
+    private func compressClosedSegments() {
+        guard compressor != nil, readsBuffer || holdsAfterOff else { return }
+        if compressTask != nil {
+            compressAgain = true
+            return
+        }
+        compressTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            repeat {
+                self.compressAgain = false
+                await self.serialSave { [weak self] () -> Void in
+                    guard let self, let compressor = self.compressor, self.readsBuffer || self.holdsAfterOff else { return }
+                    let segments = BufferIndex.scan(self.directory).segments
+                    let protected = self.pins.names.union(self.unconfirmed(segments).map(\.name))
+                    let made = await compressor.compressClosed(except: nil, pinned: protected)
+                    guard !made.isEmpty else { return }
+                    self.closed.formUnion(made)
+                    Self.log.info("compressed \(made.count, privacy: .public) segments")
+                    self.refreshNumbers()
+                }
+            } while self.compressAgain
+            self.compressTask = nil
+        }
+    }
+
     // MARK: Pruning and numbers
 
-    /// Deletes what the retention rules say, never a pinned segment or one the live capture may still be writing.
-    /// Returns the segments left.
+    /// Deletes what the retention rules say (by the window), then, with a window over an hour, what the size cap says
+    /// (`BufferRetention.capDeletions`: over 10 GB, or under 5 GB free), never a pinned segment, one the live capture
+    /// may still be writing or one Keep going holds. While off with sound kept, a buffer left empty is removed, and
+    /// the kept state with it. Returns the segments left.
     @discardableResult private func prune() -> [BufferSegment] {
-        guard ownsBuffer else { return [] }
+        guard readsBuffer else { return [] }
         var segments = BufferIndex.scan(directory).segments
         let protected = pins.names.union(unconfirmed(segments).map(\.name))
-        let doomed = BufferRetention.deletions(segments, now: clock.now, keepFrom: settings.alwaysOnKeepFrom, open: nil,
-                                               pinned: protected)
+        let keepFrom = settings.alwaysOnKeepFrom
+        var doomed = BufferRetention.deletions(segments, now: clock.now, keepFrom: keepFrom, open: nil,
+                                               pinned: protected, window: windowSeconds)
+        // The cap guards the long windows (up to about 6 GB a week). The hour's buffer (about 115 MB as WAV) stays
+        // under the 1 GB storage pause alone, as before: under 5 GB free is common on an iPhone.
+        if window != .hour {
+            let gone = Set(doomed)
+            let left = segments.filter { !gone.contains($0.name) }
+            let capped = BufferRetention.capDeletions(left, keepFrom: keepFrom, open: nil, pinned: protected,
+                                                      freeBytes: conditions.freeBytes(at: paths.root))
+            if !capped.isEmpty {
+                Self.log.notice("size cap: \(capped.count, privacy: .public) old segments deleted early")
+                doomed += capped
+            }
+        }
         if !doomed.isEmpty {
             BufferIndex.delete(names: doomed, in: directory)
             let gone = Set(doomed)
             closed.subtract(gone)
             segments.removeAll { gone.contains($0.name) }
+        }
+        if keepsBufferWhileOff, keepFrom == nil, pins.names.isEmpty, !segments.contains(where: { $0.frames > 0 }) {
+            Self.log.info("the sound kept after off has all expired")
+            settings.alwaysOnKeptWhileOff = false
+            paths.removeAlwaysOn()
+            closed = []
+            segments = []
         }
         refreshNumbers(segments: segments)
         return segments
@@ -1371,7 +1579,8 @@ public final class AlwaysOnController: CaptureStandby {
     /// Launch repair deletes empty leftovers, so an empty segment while a capture exists is its open file.
     private func unconfirmed(_ segments: [BufferSegment]) -> [BufferSegment] {
         guard let since = liveSince else { return [] }
-        return segments.filter { !closed.contains($0.name) && ($0.start >= since || $0.frames == 0) }
+        // A compressed segment is complete by definition: only a closed WAV is ever compressed.
+        return segments.filter { !$0.isCompressed && !closed.contains($0.name) && ($0.start >= since || $0.frames == 0) }
     }
 
     /// Re-reads the buffer for `saveChoices`, `bufferedSeconds` and `keptSeconds`. They follow every segment close
@@ -1382,7 +1591,14 @@ public final class AlwaysOnController: CaptureStandby {
     /// open meanwhile), and a prune then could delete that copy's open, still empty segment.
     public func refreshBuffer() {
         guard launched else { return }
-        if ownsBuffer { prune() } else { refreshNumbers(segments: []) }
+        if readsBuffer { prune() } else { refreshNumbers(segments: []) }
+    }
+
+    /// Choose Span… (Mac panel): how much sound `[from, to]` holds now, for the note under its pickers. Reads the
+    /// folder's names and sizes only (no audio); 0 where this copy does not read the buffer.
+    public func spanAudioSeconds(from: Date, to: Date) -> TimeInterval {
+        guard launched, readsBuffer, to > from else { return 0 }
+        return SpanPlanner.audioSeconds(BufferIndex.scan(directory).segments, from: from, to: to)
     }
 
     // MARK: For the switches (Settings, the panel, the Mac menu bar)
@@ -1403,18 +1619,23 @@ public final class AlwaysOnController: CaptureStandby {
     }
 
     private func refreshNumbers() {
-        refreshNumbers(segments: ownsBuffer ? BufferIndex.scan(directory).segments : [])
+        refreshNumbers(segments: readsBuffer ? BufferIndex.scan(directory).segments : [])
     }
 
     private func refreshNumbers(segments: [BufferSegment]) {
         let now = clock.now
         let anchor = SpanPlanner.anchor(segments, now: now)
-        let choices = SaveChoices.resolve(segments, now: now)
+        let window = windowSeconds
+        let choices = SaveChoices.resolve(segments, now: now, window: window)
         if choices != saveChoices { saveChoices = choices }
-        let hourStart = anchor.addingTimeInterval(-AlwaysOnBuffer.window)
-        let oldest = segments.filter { $0.frames > 0 && $0.end > hourStart }.map(\.start).min()
-        let buffered = oldest.map { Swift.min(AlwaysOnBuffer.window, Swift.max(0, anchor.timeIntervalSince($0))) } ?? 0
+        let windowStart = anchor.addingTimeInterval(-window)
+        let oldest = segments.filter { $0.frames > 0 && $0.end > windowStart }.map(\.start).min()
+        let buffered = oldest.map { Swift.min(window, Swift.max(0, anchor.timeIntervalSince($0))) } ?? 0
         if buffered != bufferedSeconds { bufferedSeconds = buffered }
+        let newSummary = BufferIndex.summary(segments)
+        if newSummary != summary { summary = newSummary }
+        let bounds = newSummary.oldest.flatMap { $0 < anchor ? $0 ... anchor : nil }
+        if bounds != spanBounds { spanBounds = bounds }
         let keepFrom = settings.alwaysOnKeepFrom
         let kept = keepFrom.map { SpanPlanner.audioSeconds(segments, from: $0, to: anchor) } ?? 0
         if kept != keptSeconds { keptSeconds = kept }
@@ -1445,12 +1666,17 @@ public final class AlwaysOnController: CaptureStandby {
         }
     }
 
-    /// The plain value of a save choice.
+    /// The plain value of a save choice. A chosen span reads as All of its minutes (it is never one of the buttons).
     public static func value(_ choice: SaveChoice) -> SaveChoiceValue {
         switch choice {
         case .last(let minutes): .last(minutes)
         case .all(let minutes): .all(minutes)
+        case .span: .all(choice.minutes)
         }
+    }
+
+    static func isSpan(_ choice: SaveChoice) -> Bool {
+        if case .span = choice { true } else { false }
     }
 
     static func failureToast(_ error: any Error) -> AlwaysOnToast {

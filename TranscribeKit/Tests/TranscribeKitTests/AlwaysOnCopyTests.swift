@@ -119,7 +119,7 @@ import TranscribeCore
             #expect(AlwaysOnCopy.settingsFootnote(on: false, platform: platform)
                     == "Keeps the last hour of sound from this \(noun)'s built-in microphone, so you can save something after it's said. Nothing is turned into text or synced until you save it.")
             #expect(AlwaysOnCopy.settingsFootnote(on: true, platform: platform)
-                    == "Listening with the built-in microphone, even with AirPods connected. Only the last hour is kept on this \(noun). Turning this off deletes what wasn’t saved.")
+                    == "Listening with the built-in microphone, even with AirPods connected. Only the last hour is kept on this \(noun). Turning this off asks whether to delete what wasn’t saved or keep it until it expires.")
             // With Keep going on, nothing is deleted: the footnote never says only the last hour is kept.
             let keeping = AlwaysOnCopy.settingsFootnote(on: true, keepGoing: true, platform: platform)
             #expect(keeping
@@ -152,11 +152,15 @@ import TranscribeCore
         #expect(AlwaysOnCopy.customSaveHint(.notANumber(max: 20)) == "Enter a number of minutes, from 1 to 20.")
         #expect(AlwaysOnCopy.keepGoingTitle == "Keep going")
         #expect(AlwaysOnCopy.turnOff == "Turn Off Always-On")
-        let since = Date(timeIntervalSince1970: 9 * 3600 + 5 * 60)   // 9:05 am UTC
-        #expect(AlwaysOnCopy.keepGoingFootnote(since: since, locale: Self.enAU, timeZone: Self.utc)
-                == "Nothing is deleted while this is on. Turning it off saves everything since 9:05 am as a recording. Every 3 hours, and after a break of an hour or more, it saves a recording and carries on.")
-        #expect(AlwaysOnCopy.keepGoingFootnote(since: nil)
-                == "Nothing is deleted while this is on. Turning it off saves everything it kept as a recording. Every 3 hours, and after a break of an hour or more, it saves a recording and carries on.")
+        // Issue #108's rewrite (2026-12-19): a "break" is time Transcribe wasn't listening, and Keep going's own off
+        // saves one recording.
+        #expect(AlwaysOnCopy.keepGoingFootnote(platform: .iPhone)
+                == "Keep going keeps everything instead of deleting sound after an hour. It saves a recording every 3 hours of audio, and whenever Transcribe stopped listening for an hour or more (for example Transcribe was closed), then carries on. Turning Keep going off saves what it has kept as one recording.")
+        #expect(AlwaysOnCopy.keepGoingFootnote(window: .week, platform: .mac)
+                == "Keep going keeps everything instead of deleting sound after 7 days. It saves a recording every 3 hours of audio, and whenever Transcribe stopped listening for an hour or more (for example the Mac was in sleep mode), then carries on. Turning Keep going off saves what it has kept as one recording.")
+        #expect(AlwaysOnCopy.saveButtonsNote(window: .hour)
+                == "Always-on holds the last hour. Saving keeps a copy of the last few minutes and leaves everything else as it is.")
+        #expect(AlwaysOnCopy.saveButtonsNote(window: .day).hasPrefix("Always-on holds the last day."))
         #expect(AlwaysOnCopy.backgroundProcessingFootnote(platform: .iPhone)
                 == "Recordings saved while Transcribe is in the background are transcribed when you open it.")
         #expect(AlwaysOnCopy.backgroundProcessingFootnote(platform: .iPad) != nil)
@@ -237,7 +241,7 @@ import TranscribeCore
             let paragraphs = AlwaysOnCopy.consentParagraphs(platform: .mac, musicVerified: verified)
             #expect(paragraphs == [
                 "This Mac's built-in microphone stays on while Transcribe is open, even with AirPods or a headset connected. The orange dot in the menu bar shows the whole time.",
-                "Only the last hour of sound is kept, on this Mac. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it.",
+                "Only the last hour of sound is kept, on this Mac, unless you choose up to 7 days in Settings. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it.",
                 "Nothing is turned into text, synced, used to learn voices or shared with AI apps until you save it. Saving, and Keep going, make a normal recording.",
                 "It pauses while the Mac sleeps or another user is using it, and while you record or dictate. It starts again when Transcribe opens. Mac audio is never recorded by always-on.",
                 Self.law,
@@ -271,7 +275,8 @@ import TranscribeCore
             texts += AlwaysOnStatus.PauseKind.allCases.filter { $0 != .micSilent }
                 .map { AlwaysOnCopy.status(.paused($0), keepGoing: false, keptSeconds: 0, bufferedSeconds: 0, platform: platform) }
         }
-        texts += [AlwaysOnCopy.keepGoingFootnote(since: nil), AlwaysOnCopy.notificationsDenied]
+        texts += [AlwaysOnCopy.keepGoingFootnote(platform: .iPhone), AlwaysOnCopy.keepGoingFootnote(platform: .mac),
+                  AlwaysOnCopy.notificationsDenied]
         for text in texts {
             for phrase in forbidden + ["microphone is off"] {
                 #expect(!text.contains(phrase), "“\(text)” says “\(phrase)”")

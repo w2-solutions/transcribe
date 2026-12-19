@@ -123,7 +123,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         Wait.switchState(keepGoing, on: false)
         keepGoing.flipSwitch()
         Wait.switchState(app.element(AX.AlwaysOn.keepGoing), on: true)
-        Wait.label(app.element(AX.AlwaysOn.keepGoingFootnote), contains: "Turning it off saves everything since")
+        Wait.label(app.element(AX.AlwaysOn.keepGoingFootnote), contains: "Turning Keep going off saves what it has kept")
         app.portBWaitForKeepGoing()
         Wait.label(app.element(AX.AlwaysOn.panelStatus), contains: "Keep going ·")
         XCTAssertFalse(app.element(AX.Home.row(0)).exists, "Keep going saves nothing while it is on")

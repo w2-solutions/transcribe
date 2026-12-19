@@ -792,6 +792,38 @@ enum AX {
         /// (whose container is still `toast`).
         static let nothingToSave = "alwaysOn.nothingToSave"
 
+        // Issue #109 (2026-12-19): the window, sound kept after Off, Delete All, the turn-off question, Choose Span….
+        /// Settings → Always-on (Mac): the "Keep sound for" menu row (value = "1 hour", "1 day" or "7 days").
+        static let settingsWindow = "alwaysOn.settings.window"
+        static func settingsWindowOption(_ raw: String) -> String { "alwaysOn.settings.window.\(raw)" }   // hour, day, week
+        static let settingsWindowFootnote = "alwaysOn.settings.windowFootnote"
+        /// The sheet before a longer window ("Keep sound for 1 day?").
+        static let windowConsentSheet = "alwaysOn.windowConsent"
+        static let windowConsentConfirm = "alwaysOn.windowConsent.confirm"
+        static let windowConsentNotNow = "alwaysOn.windowConsent.notNow"
+        /// "Holding 14 h · 520 MB · oldest yesterday 9:05 am" (label = value = the line).
+        static let settingsHeld = "alwaysOn.settings.held"
+        static let settingsSaveKept = "alwaysOn.settings.save"          // Save… (opens the panel)
+        static let settingsDeleteAll = "alwaysOn.settings.deleteAll"
+        static let settingsKeptFootnote = "alwaysOn.settings.keptFootnote" // off, with sound kept
+        static let deleteAllConfirm = "alwaysOn.deleteAll.confirm"
+        static let deleteAllCancel = "alwaysOn.deleteAll.cancel"
+        /// The question when always-on is turned off while it holds unsaved sound.
+        static let offQuestion = "alwaysOn.offQuestion"
+        static let offKeep = "alwaysOn.offQuestion.keep"
+        static let offDelete = "alwaysOn.offQuestion.delete"
+        static let offCancel = "alwaysOn.offQuestion.cancel"
+        /// The panel's line by the save buttons ("Always-on holds the last hour. Saving keeps a copy…").
+        static let saveNote = "alwaysOn.panel.saveNote"
+        /// Choose Span… (Mac panel) and its sheet.
+        static let chooseSpan = "alwaysOn.panel.chooseSpan"
+        static let spanSheet = "alwaysOn.span"
+        static let spanFrom = "alwaysOn.span.from"
+        static let spanTo = "alwaysOn.span.to"
+        static let spanNote = "alwaysOn.span.note"
+        static let spanSave = "alwaysOn.span.save"
+        static let spanCancel = "alwaysOn.span.cancel"
+
         /// The save button for a choice: Last 5 min, Last 15 min, Last hour, or All N min (plain values: the UI tests
         /// compile this file without TranscribeKit).
         static func save(minutes: Int, all: Bool) -> String {
