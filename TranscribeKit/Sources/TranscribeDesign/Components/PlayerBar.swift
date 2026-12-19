@@ -4,9 +4,10 @@ import TranscribeCore
 /// The boards' player (T-iPhone-Transcript, T-Mac-Transcript; tranche 3c). iPhone: a 56 pt glass capsule with a
 /// 40 pt ink play/pause disc (white glyph), the waveform scrubber (bars 3 pt with 2 pt gaps, 26 tall, in the
 /// speakers' colours, played bars full and the rest at 35 %; drag or tap to seek; VoiceOver adjusts ±5 s), the time
-/// "0:12 / 42:10" 13 pt secondary, and the speed chip "1×" (30 tall, 13 semibold, ink at 6 %). Mac: the same row
-/// docked at the foot of the transcript column (no glass: a 1 pt hairline above, padding 10 × 24), a 32 pt disc,
-/// 24 pt bars and a 24 pt speed chip with radius 6. Marker ticks (accent, 2 × 6 pt) under the bars.
+/// "0:12 / 42:10" 13 pt secondary, and the speed chip "1×" (30 tall, 13 semibold, ink at 6 %). Mac (glass build of
+/// 2026-12-19, board Main): the same row in a floating 44 pt glass capsule, at most 420 wide and centred at the foot
+/// of the transcript pane (it was a docked strip with a hairline above), a 32 pt disc, 24 pt bars and a 24 pt round
+/// speed chip. Marker ticks (accent, 2 × 6 pt) under the bars.
 /// Hard-coded ids (keep in sync with `AX.Transcript.player*` and `AX.Player`): transcript.player (the bar),
 /// player.playButton, transcript.player.position (the scrubber), player.time, transcript.player.speed.
 public struct PlayerBar: View {
@@ -96,13 +97,17 @@ public struct PlayerBar: View {
             .accessibilityIdentifier("transcript.player.speed")
         }
         #if os(macOS)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 10)
+        // The glass build's floating capsule (board Main): 44 pt high, at most 420 wide, centred over the foot of
+        // the transcript pane. It was a docked strip on the ground with a hairline above.
+        .padding(.leading, 6)
+        .padding(.trailing, 12)
+        .frame(height: Metrics.macCapsuleHeight)
+        .frame(maxWidth: Metrics.macCapsuleMaxWidth)
+        .glassEffect(.regular, in: .capsule)
         .frame(maxWidth: .infinity)
-        .background(DS.Colour.ground)
-        .overlay(alignment: .top) {
-            Rectangle().fill(DS.Colour.divider).frame(height: 1)
-        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
         #else
         .padding(.leading, 8)
         .padding(.trailing, 12)
@@ -173,7 +178,8 @@ public struct PlayerBar: View {
         #if os(macOS)
         static let spacing: CGFloat = 12, disc: CGFloat = 32, glyph: CGFloat = 12, bars: CGFloat = 24
         static let scrubberHeight: CGFloat = 32
-        static let speedHeight: CGFloat = 24, speedRadius: CGFloat = 6, speedPadding: CGFloat = 8, speedText: CGFloat = 13
+        static let speedHeight: CGFloat = 24, speedRadius: CGFloat = 12, speedPadding: CGFloat = 8, speedText: CGFloat = 13
+        static let macCapsuleHeight: CGFloat = 44, macCapsuleMaxWidth: CGFloat = 420
         #else
         static let spacing: CGFloat = 10, disc: CGFloat = 40, glyph: CGFloat = 14, bars: CGFloat = 26
         static let scrubberHeight: CGFloat = 44

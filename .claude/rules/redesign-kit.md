@@ -62,6 +62,41 @@ ink: white on the dark accent is only 3.5:1). `DS.Radius.timelineRow` (20, Mac 1
 
 Every component has a `#Preview` with the boards' sample values.
 
+## The glass build's kit (2026-12-19, workstream W1)
+
+Boards Main, M-Search, S-Mac-Overview, P-Home (`/mnt/project-files/glass-build/`, kit `glass.css`). New code draws
+Liquid Glass only through these wrappers, never with a raw `glassEffect`; each uses a glass form the repo already
+had. Files: `Components/Glass.swift`, `GlassToolbar.swift`, `GlassControls.swift`, `CapabilityRow.swift`.
+
+| Name | What | Notes |
+|---|---|---|
+| `GlassMetrics` | `panelRadius` 20, `groupHeight` 36 (iPhone 44), `barInset` 12, `topBarHeight` 52, `sidebarRadius` 16, `sidebarInset` 8 | |
+| `glassPanel(radius:)`, `glassCapsule(interactive:)`, `glassDisc(interactive:)` | `.regular` glass in a continuous rounded rectangle, a capsule, a circle | padding or frame first; `interactive` adds `.interactive()` |
+| `glassWash()` | the ground under three soft tints (cyan top left, purple bottom left, accent top right) | replaces `screenBackground()` on roots that float glass; plain colours |
+| `paneSurface(radius:)` | the plain white pane words sit on: `surface`, clipped, hairline | not glass |
+| `GlassSidebar`, `GlassInspector` | a glass panel (radius 16) over a 55 % `surface` underlay; the content fills it from the top leading corner | the sidebar insets itself 8 pt (the caller's width includes the insets); the inspector has NO outer inset; neither sets an id or an accessibility container |
+| `GlassToolbarGroup`, `GlassToolbarButton`, `GlassToolbarLabel` | one glass capsule of plain buttons (28 pt, iPhone 36); the label is the same face for a `Menu` | `isOn` = accent tint fill and accent text; with no title, `help` is the VoiceOver label |
+| `RecordCapsule` | the one red capsule: left part runs the action, the chevron opens the menu; the init without `menu` has no chevron | `recordStrong` (white on `record` is only 3.9:1); an extra `menuLabel:` names the chevron for VoiceOver (default "<title> options") |
+| `GlassSearchField` | the capsule, magnifier and accent focus ring; the caller's `TextField` goes in `leading` | an init without `trailing` |
+| `ScopeToken` | a filter's face: `surface` with a hairline, or an accent fill with `onAccent` text while on | a label for a `Menu` or `Button`; not glass |
+| `KeyCap` | one cap per space-separated part ("fn Z" is two) | `onDark` for the recording screen; one VoiceOver element labelled with the keys |
+| `StatusTone`, `StatusDotLabel` | a 7 pt dot (`statusOn` green, `tertiary`, `warning`) and its words (amber words for a problem) | green is a dot only, never text |
+| `CapabilityRow` | a plain `ListCard` row: tinted tile, title, detail, state, key cap, action | the words are ONE element (label title, value state, hint detail) with the `id`; the action is beside it; an init without `action`; the iPhone leaves the key cap out |
+| `PillButtonStyle` | `.neutral` (ink on `neutralFill`), `.primary` (accent), `.destructive` (`destructive` on its faint fill) | 28 pt (iPhone 44); on plain surfaces |
+| `GlassToast` | a glass capsule: symbol, up to two lines, an optional accent action | the caller places it and gives it its id; `Toast` stays for existing callers |
+| `InspectorSectionHeading` | 11 pt capitals with an optional control at the right | header trait; an init without `accessory` |
+| `TalkTimeBar` | a 4 pt bar of a person's share in their colour | hidden from VoiceOver |
+
+New tokens: `DS.Colour.washCyan`, `washPurple`, `washBlue`, `glassUnderlay`, `statusOn`, `destructiveFill`
+(`RedesignHex` holds their values). `PlayerBar` on the Mac is now a floating 44 pt glass capsule (at most 420 wide,
+centred) instead of a docked strip with a hairline. `RedesignComponentsTests` gained the key cap's parts, the
+talk-time bar's width, and contrast rows for text on the wash, on a glass panel's underlay, on the record capsule and
+on the pills.
+
+Written without a Swift toolchain on 2026-12-19: never compiled, previewed or run. The one glass form not copied
+verbatim is `glassDisc(interactive: false)`, `.glassEffect(.regular, in: .circle)` (the repo had `.regular` only
+with a capsule or rectangle, and a circle only with `.interactive()`).
+
 ## Not yet verified
 
 - Written without a Swift toolchain on 2026-12-16; compiled and `RedesignComponentsTests` passed with the rest at

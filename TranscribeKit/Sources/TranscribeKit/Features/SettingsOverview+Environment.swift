@@ -10,9 +10,16 @@ public extension SettingsOverview.Input {
     /// Everything `SettingsOverview.rows` reads, from `env`. `appVersion` and `build` come from the bundle
     /// (`CFBundleShortVersionString`, `CFBundleVersion`). Mac only: `claude` (from `ClaudeAccess.status`),
     /// `claudeWaiting` (`ClaudeAccess.pendingRequests.count`) and `availableUpdate` (the update reminder's version).
+    ///
+    /// The glass build of 2026-12-19 adds, all defaulted: `recordKey` and `dictateKey` (the Mac's
+    /// `ShortcutSettings.bindings`, each as `KeyCombo.display`, nil while Off), `pastingNeedsPermission` (the Mac's
+    /// `ShortcutPermissions`), and `recordingsCount` (the view's own count of library recordings). "Ask to record
+    /// calls", the recording source and whether Mac audio was explained are read from `env.settings`.
     @MainActor
     init(env: AppEnvironment, appVersion: String, build: String,
-         claude: SettingsOverview.ClaudeState = .off, claudeWaiting: Int = 0, availableUpdate: String? = nil) {
+         claude: SettingsOverview.ClaudeState = .off, claudeWaiting: Int = 0, availableUpdate: String? = nil,
+         recordKey: String? = nil, dictateKey: String? = nil, pastingNeedsPermission: Bool = false,
+         recordingsCount: Int = 0) {
         self.init(platform: env.alwaysOn.platform, appVersion: appVersion, build: build)
 
         syncEnabled = env.settings.syncEnabled
@@ -48,5 +55,13 @@ public extension SettingsOverview.Input {
         }
 
         self.availableUpdate = availableUpdate
+
+        askToRecordCalls = env.settings.askToRecordCalls
+        recordingSource = env.settings.effectiveRecordingSource(systemAudioAvailable: env.engine.systemAudioAvailable)
+        macAudioExplained = env.settings.macAudioExplained
+        self.recordKey = recordKey
+        self.dictateKey = dictateKey
+        self.pastingNeedsPermission = pastingNeedsPermission
+        self.recordingsCount = recordingsCount
     }
 }

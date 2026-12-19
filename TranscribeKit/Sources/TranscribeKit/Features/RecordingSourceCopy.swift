@@ -23,8 +23,12 @@ public enum RecordingSourceCopy {
         }
     }
 
-    /// Settings → Recording: the picker's title.
-    public static let pickerTitle = "Default source"
+    /// Settings → Recording: the picker's title (the same words as the menu's: "Record From"; it was "Default source"
+    /// until the glass build of 2026-12-19).
+    public static let pickerTitle = "Record From"
+
+    /// Mac audio spelled out, where there is room to say what it is.
+    public static let macAudioLong = "Mac audio (calls and other apps)"
 
     /// The submenu in File, and the toolbar menu's header.
     public static let recordFromTitle = "Record From"
@@ -34,12 +38,12 @@ public enum RecordingSourceCopy {
         switch sources {
         case .both: footnote
         case .microphone: "New recordings use the microphone only. Let people know you’re recording."
-        case .macAudio: "New recordings include your Mac’s audio, such as calls, without the microphone. Let people know you’re recording."
+        case .macAudio: "New recordings include your Mac’s audio (calls and other apps), without the microphone. Let people know you’re recording."
         }
     }
 
     /// The footnote for the default, Microphone and Mac audio.
-    public static let footnote = "New recordings include your Mac’s audio, such as calls. Use headphones so the other side isn’t recorded twice. Let people know you’re recording."
+    public static let footnote = "New recordings include your Mac’s audio (calls and other apps). Use headphones so the other side isn’t recorded twice. Let people know you’re recording."
 
     // MARK: The toolbar record control
 

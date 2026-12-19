@@ -136,7 +136,8 @@ import TranscribeCore
     }
 
     @Test func settingsStrings() {
-        #expect(SummaryCopy.settingsTitle == "Summaries")
+        #expect(SummaryCopy.settingsTitle == "Summaries & Models")
+        #expect(SummaryCopy.summariesSegmentTitle == "Summaries")
         #expect(SummaryCopy.autoSwitch == "Summarise recordings automatically")
         #expect(SummaryCopy.modelsRow == "Models" && SummaryCopy.noModelReady == "No model ready")
         #expect(Self.phone.footnote

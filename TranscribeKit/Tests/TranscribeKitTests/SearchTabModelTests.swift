@@ -58,7 +58,7 @@ struct SearchTabModelTests {
     @Test func sectionsAreInBoardOrder() {
         let all = sections()
         #expect(all.map(\.kind) == [.spaces, .people, .tags, .when, .whose])
-        #expect(all.map(\.title) == ["Spaces", "People", "Tags", "When", "Whose"])
+        #expect(all.map(\.title) == ["Spaces", "People", "Tags", "When", "From"])
         let spaces = section(.spaces, all)
         #expect(spaces?.pills.map(\.title) == ["Work", "Personal", "Footy club", "Renovation"])
         #expect(spaces?.pills.first?.accessibilityLabel == "Space, Work")

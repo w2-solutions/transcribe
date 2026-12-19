@@ -98,7 +98,7 @@ struct MacHomeModelTests {
         #expect(space == .timeline(TimelineEmptyState(title: "Nothing in Work yet",
                                                        message: "Recordings with Work people, or made on a device Work files, land here.")))
         let whoseChip = SearchTabChip(filter: .whose(.sharedWithMe), label: "Shared with me",
-                                      accessibilityLabel: "Whose, Shared with me")
+                                      accessibilityLabel: "From, Shared with me")
         let shared = MacHomeModel.empty(rowCount: 0, query: SearchTabQuery(whose: .sharedWithMe), selectedSpace: nil,
                                         spaceName: nil, chips: [whoseChip])
         #expect(shared == .timeline(TimelineEmptyState(title: "Nothing shared with you yet", message: nil)))
@@ -123,14 +123,14 @@ struct MacHomeModelTests {
                                       accessibilityLabel: "Date, Yesterday")
         let morning = SearchTabChip(filter: .library(.timeOfDay(.morning)), label: "Morning",
                                     accessibilityLabel: "Time of day, Morning")
-        let mine = SearchTabChip(filter: .whose(.mine), label: "Mine", accessibilityLabel: "Whose, Mine")
+        let mine = SearchTabChip(filter: .whose(.mine), label: "Mine", accessibilityLabel: "From, Mine")
         let chips = [karan, liam, yesterday, morning, mine]
         #expect(MacHomeModel.menuTitle(.person, chips: chips) == "Karan +1")
         #expect(MacHomeModel.menuTitle(.person, chips: [karan]) == "Karan")
         #expect(MacHomeModel.menuTitle(.tag, chips: chips) == "Tag")
         #expect(MacHomeModel.menuTitle(.when, chips: chips) == "Yesterday · Morning")
         #expect(MacHomeModel.menuTitle(.whose, chips: chips) == "Mine")
-        #expect(MacHomeModel.menuTitle(.whose, chips: []) == "Whose")
+        #expect(MacHomeModel.menuTitle(.whose, chips: []) == "From")
         #expect(MacHomeModel.menuValue(.person, chips: chips) == "Karan, Liam")
         #expect(MacHomeModel.menuValue(.tag, chips: chips) == "None")
     }

@@ -149,14 +149,14 @@ public enum MacPeopleModel {
     /// The unnamed pane's source line: "From “Weekly sync”".
     public static func fromRecording(_ title: String) -> String { "From \u{201C}\(title)\u{201D}" }
 
-    /// The list with nothing in it: under All "No voices yet. Name a speaker in any transcript and Transcribe will
+    /// The list with nothing in it: under All "No people yet. Name a speaker in any transcript and Transcribe will
     /// recognise them next time." (the old Voices list's words), under a space "No one in Work yet.", and for a search
     /// with no match "No people match “kar”.".
     public static func emptyText(spaceName: String?, query: String) -> String {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty { return "No people match \u{201C}\(q)\u{201D}." }
         if let spaceName { return "No one in \(spaceName) yet." }
-        return "No voices yet. Name a speaker in any transcript and Transcribe will recognise them next time."
+        return "No people yet. Name a speaker in any transcript and Transcribe will recognise them next time."
     }
 
     /// The right pane with nothing selected.

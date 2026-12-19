@@ -76,7 +76,10 @@ public enum RecordingScreen {
 
     // MARK: Captions and note
 
-    /// The caption under the iPhone's pause button: "Pause", or "Resume" while paused.
+    /// The caption under the stop key, on both platforms (glass build of 2026-12-19).
+    public static let stopCaption = "Stop"
+
+    /// The caption under the pause button: "Pause", or "Resume" while paused.
     public static func pauseCaption(isPaused: Bool) -> String { isPaused ? "Resume" : "Pause" }
 
     /// The caption under the iPhone's mark button: "Mark" until the first mark, then the count ("1 mark", "3 marks").

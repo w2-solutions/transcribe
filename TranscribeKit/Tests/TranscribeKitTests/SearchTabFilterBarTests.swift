@@ -27,7 +27,7 @@ struct SearchTabFilterBarTests {
     @Test func everyKindInChipOrderWithTheMacsNames() {
         let all = menus()
         #expect(all.map(\.kind) == [.space, .person, .tag, .when, .whose])
-        #expect(all.map(\.title) == ["Space", "Person", "Tag", "When", "Whose"])
+        #expect(all.map(\.title) == ["Space", "Person", "Tag", "When", "From"])
         #expect(all.map(\.id) == ["space", "person", "tag", "when", "whose"])
         #expect(all.allSatisfy { !$0.isActive && $0.chosenCount == 0 })
         #expect(all.allSatisfy { $0.accessibilityValue == "None" })

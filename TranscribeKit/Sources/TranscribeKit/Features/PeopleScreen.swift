@@ -39,7 +39,7 @@ public enum PeopleScreen {
         if let spaceName {
             return "Nobody in \(spaceName) yet. Open a person to add them to it."
         }
-        return "No voices yet. Name a speaker in any transcript and Transcribe will recognise them next time."
+        return "No people yet. Name a speaker in any transcript and Transcribe will recognise them next time."
     }
 
     /// An unnamed row's subtitle: the recording's day as the timeline names it ("Today", "Yesterday", "Thu 10 Dec",

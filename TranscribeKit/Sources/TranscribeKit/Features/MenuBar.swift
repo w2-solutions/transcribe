@@ -1,7 +1,7 @@
 import Foundation
 import TranscribeCore
 
-/// The Mac's menu bar item (Mac only): the logo's bars, with a record dot beside them while a meeting records, or a
+/// The Mac's menu bar item (Mac only): the logo's bars, with a record dot beside them while a recording runs, or a
 /// hollow ring while always-on listens, and a short menu. Pure, so its rules are tested here; `MacMenuBar` in the Mac
 /// app draws it.
 public struct MenuBarState: Equatable, Sendable {
@@ -79,6 +79,15 @@ public struct MenuBarState: Equatable, Sendable {
     }
 }
 
+public extension MenuBarState {
+    /// The keys the menu shows beside New Recording, Dictate and Dictate Hands-Free, as display strings ("fn Z",
+    /// "fn X", "fn ⇧ X"; `KeyCombo.display`); nil for a shortcut that is Off.
+    static func keyHints(bindings: ShortcutBindings) -> (record: String?, dictateHold: String?, dictateToggle: String?) {
+        (record: bindings.toggleRecording?.display, dictateHold: bindings.dictateHold?.display,
+         dictateToggle: bindings.dictateToggle?.display)
+    }
+}
+
 /// Every string of the menu bar item.
 public enum MenuBarCopy {
     public static let label = "Transcribe"
@@ -89,6 +98,19 @@ public enum MenuBarCopy {
     public static let openApp = "Open Transcribe"
     public static let settings = "Settings…"
     public static let quit = "Quit Transcribe"
+
+    // The glass build of 2026-12-19 (board M-MenuBar): the menu's new lines.
+    /// A line showing the hold-to-talk key (a menu cannot start a hold; the line is disabled).
+    public static let dictate = "Dictate"
+    public static let dictateHandsFree = "Dictate Hands-Free"
+    /// The submenu holding always-on's status, Save items, Keep Going and Turn Off.
+    public static let alwaysOnMenu = "Always-On"
+    /// The ticked item for `AppSettings.askToRecordCalls`.
+    public static let askToRecordCalls = "Ask to Record Calls"
+    /// The source submenu.
+    public static let recordFrom = RecordingSourceCopy.recordFromTitle
+    /// Beside Dictate: "hold fn X".
+    public static func holdHint(_ key: String) -> String { "hold \(key)" }
 
     /// The HUD after New Recording in the menu with another app in front: "Recording started" and the source
     /// ("Microphone and Mac audio."). Unlike the shortcut's (`DictationHUD.meetingStarted`) it names no key, since none

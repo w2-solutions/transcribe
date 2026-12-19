@@ -54,7 +54,7 @@ struct PeopleScreenTests {
     }
 
     @Test func emptyTextUnderAllAndUnderASpace() {
-        #expect(S.emptyText(spaceName: nil).hasPrefix("No voices yet."))
+        #expect(S.emptyText(spaceName: nil).hasPrefix("No people yet."))
         #expect(S.emptyText(spaceName: "Work") == "Nobody in Work yet. Open a person to add them to it.")
     }
 
