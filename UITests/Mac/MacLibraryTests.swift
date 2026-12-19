@@ -65,9 +65,9 @@ final class MacLibraryTests: FlowTestCase {
         Wait.label(headline, contains: "Getting ready on this Mac")
         Wait.label(app.waitFor(AX.Setup.id(AX.Setup.library, .recordNote)), contains: "You can record now")
         XCTAssertFalse(app.element(AX.NowCard.card).exists, "No Now card for setup in an empty library")
-        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "empty")
+        app.portBWaitForEmptyTimeline()
         app.waitForGone(AX.Setup.id(AX.Setup.library, .headline), timeout: 35)
-        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "empty")
+        app.portBWaitForEmptyTimeline()
     }
 
     /// Favourites are gone (round 2, D7): no row menu item, even for B, whose seed still has `isFavourite` set (the

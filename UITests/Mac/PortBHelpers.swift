@@ -75,11 +75,11 @@ extension XCUIApplication {
         waitFor(AX.MacHome.screen, timeout: timeout, file: file, line: line)
     }
 
-    /// Waits for the timeline's message for an empty library (`mac.home.timelineEmpty`, value `empty`).
+    /// Waits for an empty library: the first-launch pane has the whole width (glass build), with no list beside it.
     @MainActor func portBWaitForEmptyTimeline(timeout: TimeInterval = 15, file: StaticString = #filePath,
                                               line: UInt = #line) {
-        waitFor(AX.MacHome.timelineEmpty, timeout: timeout, file: file, line: line)
-        Wait.value(macState(AX.MacHome.timelineEmpty), equals: "empty", timeout: timeout, file: file, line: line)
+        waitFor(AX.MacShell.firstLaunch, timeout: timeout, file: file, line: line)
+        XCTAssertFalse(element(AX.MacHome.column).exists, "No empty list beside it", file: file, line: line)
     }
 
     /// Selects a timeline row, so the pane shows its transcript: a click on its title (the whole row takes the click;

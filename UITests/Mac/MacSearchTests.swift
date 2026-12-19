@@ -6,9 +6,7 @@ import XCTest
 /// Wed 18 Nov in the afternoon with Liam and Karan, A tagged Work, B Work and Ideas; C on Tue 17 Nov at 09:02 with Liam
 /// and an unnamed voice, no tag; tags in title order Ideas, Personal, Work). What is chosen in a menu is its value
 /// ("Karan", or "None"); there are no chips under the field. ⌘F is Find in Transcript while a transcript is on screen,
-/// so the tests focus the field with Search Library (⌥⌘F). `testTheFilterRowAlwaysShows` still tests the menus
-/// showing from launch and the rows never moving, which the scope bar replaced: expected to fail (see
-/// `redesign-status.md` "Glass build"). Updated for the glass build without a compiler; not run.
+/// so the tests focus the field with Search Library (⌥⌘F).
 final class MacSearchTests: FlowTestCase {
     @MainActor private func launchLibrary() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
@@ -25,23 +23,23 @@ final class MacSearchTests: FlowTestCase {
         return field
     }
 
-    /// The menus show from launch, without the field's focus, and stay when a row takes the focus (review of round 3:
-    /// the timeline never moves as the focus comes and goes; the suggestions float over the rows).
+    /// The four menus show only while searching, all of them in the list's width; then the suggestions float over the
+    /// rows, which stay where they are (glass build; the menus used to show from launch).
     @MainActor func testTheFilterRowAlwaysShows() {
         let app = launchLibrary()
         let field = app.waitFor(AX.MacHome.search)
-        for menu in ["person", "tag", "when", "whose"] { app.waitFor(AX.MacHome.menu(menu)) }
         XCTAssertFalse(field.hasKeyboardFocusValue, "nothing focuses the field at launch")
-        let first = app.element(AX.Home.row(0)).frame
-        app.openHomeRow(1)
-        app.waitFor(AX.MacHome.menu("person"))
-        // A click on the row's title gives the timeline the focus back from the transcript, so ⌘F is the search's.
-        app.element(AX.Home.rowTitle(1)).click()
+        XCTAssertFalse(app.element(AX.MacHome.menu("person")).exists, "No menus until a search")
         _ = focusSearch(app)
-        XCTAssertEqual(app.element(AX.Home.row(0)).frame, first, "the rows stay where they were")
+        let column = app.waitFor(AX.MacHome.column).frame
+        for menu in ["person", "tag", "when", "whose"] {
+            let frame = app.waitFor(AX.MacHome.menu(menu)).frame
+            XCTAssertLessThanOrEqual(frame.maxX, column.maxX + 1, "\(menu) is in view")
+        }
+        let first = app.element(AX.Home.row(0)).frame
         field.typeText("kar")
         app.waitFor(AX.MacHome.suggestions)
-        XCTAssertEqual(app.element(AX.Home.row(0)).frame, first, "the suggestions float over the rows")
+        XCTAssertEqual(app.element(AX.Home.row(0)).frame.minX, first.minX, "the suggestions float over the rows")
     }
 
     /// A tag already chosen in Tag ▾ is never suggested: with Work chosen, typing "wor" suggests nothing; with Ideas

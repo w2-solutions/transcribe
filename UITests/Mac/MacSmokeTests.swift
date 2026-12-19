@@ -102,13 +102,12 @@ final class MacSmokeTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Mac.toolbarStop).exists, "Nothing records")
     }
 
-    /// An empty library: the timeline says "No recordings yet" and the pane is the first-launch pane with its Record
+    /// An empty library: there is no list, and the first-launch pane has the whole width with its Record
     /// button, not "Select a recording" (there is nothing to select).
     @MainActor func testEmptyLibraryLeavesTheDetailPlain() {
         let app = UITestApp.launch(seed: "empty")
         app.waitFor(AX.MacHome.screen, timeout: 20)
-        app.waitFor(AX.MacHome.timelineEmpty, timeout: 20)
-        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "empty")
+        app.portBWaitForEmptyTimeline(timeout: 20)
         XCTAssertFalse(app.staticTexts["Select a recording"].exists, "Nothing to select, so no instruction")
         XCTAssertFalse(app.element(AX.MacHome.detailEmpty).exists, "Nothing to select, so no instruction")
         app.waitFor(AX.MacShell.firstLaunch)

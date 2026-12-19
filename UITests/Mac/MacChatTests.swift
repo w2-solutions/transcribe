@@ -4,9 +4,8 @@ import XCTest
 /// the inspector's Chat tab (`transcript.chatToggle`: the Chat segment of `inspector.tabs` since the glass build of
 /// 2026-12-19; it was the pane header's Chat toggle) and Recording → Show Chat (⌘J; View → Show Chat until then) show
 /// the chat in the inspector beside the transcript; it stays open across
-/// recordings and each recording gets a new chat; Return sends, Esc stops. The Chat tab's panel has no × and no Esc
-/// to close (`testThePanelClosesFromItsOwnCloseButtonAndEsc` still tests those and is expected to fail: see
-/// `redesign-status.md` "Glass build"). Updated for the glass build without a compiler; not run. The `summaries` seed with automatic
+/// recordings and each recording gets a new chat; Return sends, Esc stops. The Chat tab has no × of its own;
+/// the inspector's toggle closes it, and so does Esc in an empty field. The `summaries` seed with automatic
 /// summaries off (Library order E, D, A, B, C) and the fake model's fixed answer (`TRANSCRIBE_LLM=lingering`: 3 s a
 /// snapshot). On the Mac a message's text is its `label`, read as such (a question is a static text there, whose
 /// `value` is its slug, so `Wait.label` would read the slug), and its slug is read from `AX.Chat.messageState`: an
@@ -90,13 +89,13 @@ final class MacChatTests: FlowTestCase {
         app.waitFor(AX.Chat.send)
     }
 
-    /// The panel closes from itself (2026-12-18): its × closes it; opened again, the field has the focus, so typing
+    /// The panel closes easily (2026-12-18): the inspector's toggle closes it (it had a × of its own until the glass build); opened again, the field has the focus, so typing
     /// goes straight in; Esc with text in the field leaves the panel open, and Esc with the field empty closes it.
     @MainActor func testThePanelClosesFromItsOwnCloseButtonAndEsc() {
         let app = launch(route: "transcript:2")
         app.waitFor(AX.Transcript.chatToggle).click()
         app.waitFor(AX.Chat.panel)
-        app.waitFor(AX.Chat.close).click()
+        app.waitFor(AX.Inspector.toggle).click()
         app.waitForGone(AX.Chat.panel)
 
         app.shortcut("j")

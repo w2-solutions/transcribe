@@ -480,6 +480,8 @@ struct SharedTranscriptView: View {
                 if let chat {
                     ChatPanel(chat: chat, onOpenSettings: openSummariesSettings,
                               answerText: citations.answerText, onPlayAt: citations.playAt,
+                              // Esc in an empty field closes the inspector, as it closed the panel (2026-12-18).
+                              onClose: { inspector.wrappedValue.setShowsChat(false) },
                               focusRequest: chatFocusRequest, showsHeader: false)
                 }
             })

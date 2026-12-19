@@ -776,6 +776,8 @@ struct TranscriptView: View {
                     ChatPanel(chat: chat, onOpenSettings: openSummariesSettings,
                               onNewChat: { ensureChat(recording, state, replacing: true) },
                               answerText: citations.answerText, onPlayAt: citations.playAt,
+                              // Esc in an empty field closes the inspector, as it closed the panel (2026-12-18).
+                              onClose: { inspector.wrappedValue.setShowsChat(false) },
                               focusRequest: chatFocusRequest, showsHeader: false)
                 }
             })

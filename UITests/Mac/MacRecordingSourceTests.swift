@@ -386,6 +386,10 @@ final class MacRecordingSourceTests: FlowTestCase {
             let chip = app.element(AX.Transcript.turnChip(i))
             guard seen.insert(chip.textValue).inserted else { continue }
             chip.click()
+            // A voice that needs a name opens the naming popover; a named one plays.
+            let more = app.element(AX.NamingPopover.moreButton)
+            guard more.waitForExistence(timeout: 3) else { continue }
+            more.click()
             app.waitFor(AX.NameSpeaker.sheet)
             if app.element(AX.NameSpeaker.notLearned).waitForExistence(timeout: 2) {
                 Wait.label(app.element(AX.NameSpeaker.notLearned), contains: "heard on both your microphone and Mac audio")

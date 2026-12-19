@@ -15,6 +15,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         app.waitFor(AX.Transcript.screen, timeout: 20)
         Wait.label(app.waitFor(AX.Transcript.turnChip(0)), equals: "Speaker 1")
         Wait.label(app.waitFor(AX.Transcript.turnChip(1)), equals: "Speaker 2")
+        app.showTranscriptInfo()   // the people chips are on the inspector's Info tab
         chip(app, 0, is: "Speaker 1, not named")
         chip(app, 1, is: "Speaker 2, not named")
         // Unnamed is a finished state: no banner, no question.
@@ -31,25 +32,15 @@ final class MacNameSpeakerTests: FlowTestCase {
                    "people chip \(i)", file: file, line: line)
     }
 
-    /// The Name sheet moved on to the next voice still unnamed: Not now closes it.
-    @MainActor private func notNowToTheNext(_ app: XCUIApplication, _ next: String) {
-        Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: next)
-        app.waitFor(AX.NameSpeaker.notNowButton).click()
-        app.waitForGone(AX.NameSpeaker.sheet)
-    }
-
     /// Speaker 1 from its people chip (Name…), as the saved Liam.
     @MainActor func testNameSpeakerOneAsSavedVoice() {
         let app = launchUnnamed()
         app.chooseFromPlainMenu(AX.Transcript.chip(0), item: "Name…", id: AX.Transcript.chipMenu(0, "name"))
-        app.waitFor(AX.NameSpeaker.sheet)
-        Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 1")
-
-        app.waitFor(AX.NameSpeaker.savedVoice("liam")).click()
-        Wait.label(app.element(AX.NameSpeaker.saveButton), contains: "Save and label")
-        app.element(AX.NameSpeaker.saveButton).click()
-
-        notNowToTheNext(app, "Speaker 2")
+        // The naming popover (glass build): a click on a saved person names the voice at once.
+        app.waitFor(AX.NamingPopover.popover)
+        Wait.label(app.waitFor(AX.NamingPopover.subtitle), contains: "spoke for")
+        app.waitFor(AX.NamingPopover.suggestion("liam")).click()
+        app.waitForGone(AX.NamingPopover.popover)
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
         chip(app, 0, is: "Liam")
         // The other voice stays as it was, still without a banner ("1 new voice" is gone too).
@@ -62,17 +53,16 @@ final class MacNameSpeakerTests: FlowTestCase {
     @MainActor func testTypeANewNameForSpeakerTwo() {
         let app = launchUnnamed()
         app.element(AX.Transcript.turnChip(1)).click()
-        app.waitFor(AX.NameSpeaker.sheet)
-        Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "spoke for 0:13")
+        app.waitFor(AX.NamingPopover.popover)
+        Wait.label(app.waitFor(AX.NamingPopover.subtitle), contains: "spoke for 0:13 · 2 turns")
 
-        let field = app.waitFor(AX.NameSpeaker.nameField)
-        field.click()
+        // The field has the focus; Return names the voice.
+        let field = app.waitFor(AX.NamingPopover.nameField)
+        Wait.check(field, "the name field takes the focus") { $0.hasKeyboardFocusValue }
         field.typeText("Karan")
         Wait.check(field, "the name field to read Karan") { ($0.value as? String) == "Karan" }
-        Wait.label(app.element(AX.NameSpeaker.saveButton), equals: "Save and label 2 turns")
-        app.element(AX.NameSpeaker.saveButton).click()
-
-        notNowToTheNext(app, "Speaker 1")
+        app.typeKey(.return, modifierFlags: [])
+        app.waitForGone(AX.NamingPopover.popover)
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
         Wait.label(app.element(AX.Transcript.turnChip(3)), equals: "Karan")
         chip(app, 1, is: "Karan")
@@ -107,6 +97,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         let ask = app.waitFor(AX.Transcript.askBanner)
         Wait.label(ask, contains: "Is this Karan?")
         Wait.label(app.waitFor(AX.Transcript.askDetail), contains: "Karan")
+        app.showTranscriptInfo()
         chip(app, 1, is: "Karan?, suggested")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Karan?", "A suggestion reads Karan?")
         return app
@@ -156,10 +147,10 @@ final class MacNameSpeakerTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Transcript.askBanner).waitForExistence(timeout: 2),
                        "A dismissed question stays dismissed for this recording")
 
-        // A suggestion's chip is a button: it opens the Name sheet.
+        // A suggestion's chip is a button: it opens the naming popover, with Karan among the saved people.
         app.element(AX.Transcript.chip(1)).click()
-        app.waitFor(AX.NameSpeaker.sheet)
-        app.waitFor(AX.NameSpeaker.savedVoice("karan"))
+        app.waitFor(AX.NamingPopover.popover)
+        app.waitFor(AX.NamingPopover.suggestion("karan"))
     }
 
     // MARK: Correcting a label (the turn's menu)
@@ -188,6 +179,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.check(app.element(AX.Transcript.turnText(1)), "turn 1 spoken by Liam") { $0.label.hasPrefix("Liam, ") }
         XCTAssertEqual(app.element(AX.Transcript.turnChip(0)).textValue, "Liam")
         app.waitForGone(AX.Transcript.turnChip(1))
+        app.showTranscriptInfo()
         // Liam stays auto-labelled in A (the people chip names him; only one turn moved).
         chip(app, 0, is: "Liam, recognised automatically")
     }
@@ -219,6 +211,7 @@ final class MacNameSpeakerTests: FlowTestCase {
     @MainActor func testNotNowSitsInsideTheSheet() {
         let app = launchUnnamed()
         app.element(AX.Transcript.turnChip(1)).click()
+        app.waitFor(AX.NamingPopover.moreButton).click()
         app.waitFor(AX.NameSpeaker.sheet)
         let notNow = app.waitFor(AX.NameSpeaker.notNowButton)
         let sheet = app.sheets.firstMatch

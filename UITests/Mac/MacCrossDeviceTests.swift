@@ -46,6 +46,7 @@ final class MacCrossDeviceTests: FlowTestCase {
 
         // The name sheet says the same: Karan was named on the iPhone.
         app.element(AX.Transcript.chip(1)).click()
+        app.waitFor(AX.NamingPopover.moreButton).click()   // the naming popover, then its "More…"
         app.waitFor(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.NameSpeaker.askPrompt), contains: "Karan was named on your iPhone")
         app.element(AX.NameSpeaker.closeButton).click()
