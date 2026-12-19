@@ -4,23 +4,33 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The Mac home's right pane (board A2-Mac; `home-timeline.md` "Mac home as built"): white, radius 18, inset 12, with
-/// the selected row's transcript, the user's own (`TranscriptView`) or a copy shared with them (`SharedTranscriptView`,
-/// read where it is in `Sharing.store`). With nothing selected: "Select a recording" (plain ground with an empty
-/// library, where the timeline's own message is the only one). A copy withdrawn while it was on screen says so in
-/// place ("Sam stopped sharing this recording.").
+/// The Mac home's detail pane (glass build of 2026-12-19, board Main; `home-timeline-built.md` "Mac window shell (glass
+/// build)"). It shows, the first that applies: the running recording in place (`MacRecordingPane`, while the recording
+/// lives in the pane and is the one shown); the selected row's transcript, the user's own (`TranscriptView`) or a copy
+/// shared with them (`SharedTranscriptView`, read where it is in `Sharing.store`); the first-launch pane
+/// (`MacFirstLaunchPane`) while the library is empty or after Help → Get Started; else "Select a recording". A copy
+/// withdrawn while it was on screen says so in place ("Sam stopped sharing this recording.").
 ///
-/// Wired as the old detail column (`MacRootView.detailRoot`): a click on a turn gives the transcript the keyboard focus,
-/// Space plays and pauses, the chat inspector stays open across transcripts, and the menu commands find the transcript
-/// through `macTranscriptID` / `macSharedCopyKey`. Selection stays in `MacSelection` (a shared copy as its sender's
-/// sidebar item and `sharedCopy`), so `MacCommands` (Copy, Export, Find, Tags…, Play) work unchanged.
+/// It draws no white card round a transcript any more: the transcript's own layout (`MacTranscriptPaneLayout`) draws
+/// the toolbar strip, the white pane and the inspector, and this pane hands it the inspector's state
+/// (`\.transcriptInspector`, `MacSelection.inspector`) and whether the window has room for it
+/// (`\.transcriptInspectorFits`, `MacHomeLayout.fit`). Everything else sits under the top bar's strip.
+///
+/// Wired as before: a click on a turn gives the transcript the keyboard focus, Space plays and pauses, and the menu
+/// commands find the transcript through `macTranscriptID` / `macSharedCopyKey`. Selection stays in `MacSelection` (a
+/// shared copy as its sender's sidebar item and `sharedCopy`), so `MacCommands` (Copy, Export, Find, Tags…, Play) work
+/// unchanged.
 struct MacHomeDetail: View {
+    /// The window is wide enough for the transcript's inspector (`MacHomeLayout.fit`).
+    var inspectorFits = true
+
     @Environment(AppEnvironment.self) private var env
     @Environment(MacSelection.self) private var selection
     @Environment(MacSettingsNavigator.self) private var navigator
     @Environment(\.openSettings) private var openSettings
     @FocusState private var transcriptFocused: Bool
     @Query(Self.oneRecording) private var anyRecording: [Recording]
+    @State private var home = MacHomeState.shared
 
     private static var oneRecording: FetchDescriptor<Recording> {
         var d = FetchDescriptor<Recording>()
@@ -29,53 +39,83 @@ struct MacHomeDetail: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: MacHomeMetrics.paneRadius, style: .continuous)
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DS.Colour.surface, in: shape)
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(DS.Colour.divider, lineWidth: 0.5) }
-            .padding([.top, .bottom, .trailing], MacHomeMetrics.paneInset)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.MacHome.pane)
     }
 
+    /// The recording runs, lives in the pane (not popped out to its window) and is what the pane shows.
+    private var showsLiveRecording: Bool {
+        env.recorder.isActive && selection.showsLiveRecording && home.recordingPlacement == .pane
+    }
+
+    private var libraryIsEmpty: Bool {
+        anyRecording.isEmpty && env.sharedWithMe?.hasSenders != true
+    }
+
     @ViewBuilder private var content: some View {
-        if let owner = selection.sidebar.sharedOwnerKey {
+        if showsLiveRecording {
+            // Fills the pane and draws its own rounded dark surface (W4); kept under the top bar's strip.
+            underTopBar { MacRecordingPane() }
+        } else if let owner = selection.sidebar.sharedOwnerKey {
             if let key = selection.sharedCopy, env.sharedWithMe?.copy(key: key)?.ownerKey == owner {
                 sharedTranscript(key)
             } else if let withdrawn = SharingNavigation.shared.withdrawnHere, withdrawn.ownerKey == owner,
                       selection.sharedCopy == nil || selection.sharedCopy == withdrawn.key {
-                Text(withdrawn.text)
-                    .font(DS.Typo.subheadline)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
-                    .accessibilityIdentifier(AX.MacHome.withdrawn)
-                    .staticTextOnMac()
-                    // The notice belongs to the copy it named: choosing anything else ends it.
-                    .onDisappear { SharingNavigation.shared.withdrawnHere = nil }
+                underTopBar {
+                    Text(withdrawn.text)
+                        .font(DS.Typo.subheadline)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier(AX.MacHome.withdrawn)
+                        .staticTextOnMac()
+                        // The notice belongs to the copy it named: choosing anything else ends it.
+                        .onDisappear { SharingNavigation.shared.withdrawnHere = nil }
+                }
             } else {
-                emptyText
+                nothingChosen
             }
         } else if selection.sidebar.libraryFilter != nil, let id = selection.recording,
                   env.libraryRecording(id) != nil {
             ownTranscript(id)
         } else {
-            emptyText
+            nothingChosen
         }
     }
 
-    @ViewBuilder private var emptyText: some View {
-        if anyRecording.isEmpty, env.sharedWithMe?.hasSenders != true {
-            Color.clear
+    /// With no transcript to show: the first-launch pane while there is nothing to select (or after Help → Get
+    /// Started), else "Select a recording".
+    @ViewBuilder private var nothingChosen: some View {
+        if libraryIsEmpty || home.getStartedRequested {
+            underTopBar { MacFirstLaunchPane() }
         } else {
-            Text("Select a recording")
-                .font(DS.Typo.listTitle)
-                .foregroundStyle(DS.Colour.secondary)
-                .accessibilityIdentifier(AX.MacHome.detailEmpty)
-                .staticTextOnMac()
+            underTopBar {
+                Text("Select a recording")
+                    .font(DS.Typo.listTitle)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier(AX.MacHome.detailEmpty)
+                    .staticTextOnMac()
+            }
         }
+    }
+
+    /// A pane that is not a transcript: under the top bar's strip, with the window's gap at the trailing and bottom
+    /// edges (a transcript's layout keeps the same gaps itself).
+    private func underTopBar<Pane: View>(@ViewBuilder _ pane: () -> Pane) -> some View {
+        pane()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, MacHomeMetrics.topBarHeight)
+            .padding(.trailing, MacHomeMetrics.paneInset)
+            .padding(.bottom, MacHomeMetrics.paneInset)
+    }
+
+    /// The inspector's state, kept across recordings (`MacSelection.inspector`; saved by `MacHomeView`).
+    private var inspector: Binding<TranscriptInspectorState> {
+        Binding(get: { selection.inspector }, set: { selection.inspector = $0 })
     }
 
     private func ownTranscript(_ id: UUID) -> some View {
@@ -95,6 +135,8 @@ struct MacHomeDetail: View {
             })
             .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
                                                            set: { selection.chatOpen = $0 }))
+            .environment(\.transcriptInspector, inspector)
+            .environment(\.transcriptInspectorFits, inspectorFits)
             .environment(\.transcriptOpenSummariesSettings, {
                 navigator.show(MacSettingsPane.models)
                 openSettings()
@@ -116,6 +158,8 @@ struct MacHomeDetail: View {
             .environment(\.transcriptPlaybackStarted, { transcriptFocused = true })
             .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
                                                            set: { selection.chatOpen = $0 }))
+            .environment(\.transcriptInspector, inspector)
+            .environment(\.transcriptInspectorFits, inspectorFits)
             .environment(\.transcriptOpenSummariesSettings, {
                 navigator.show(MacSettingsPane.models)
                 openSettings()

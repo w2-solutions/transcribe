@@ -20,9 +20,12 @@ struct TranscriptView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.transcriptPlaybackStarted) private var playbackStarted
-    /// The Mac's chat inspector, open across recordings (`MacSelection.chatOpen`); nil on the iPhone, whose sheet is
-    /// this view's own (`showsChat`).
-    @Environment(\.transcriptChatPresented) private var macChatPresented
+    /// The Mac's inspector (glass build of 2026-12-19), open or closed and at its tab across recordings
+    /// (`MacSelection.inspector`; its Chat tab is the old `chatOpen`); nil on the iPhone, whose chat sheet is this
+    /// view's own (`showsChat`), and on a Mac root that hands none (`ownInspector` then).
+    @Environment(\.transcriptInspector) private var inspectorBinding
+    /// The window has room for the inspector beside the transcript; without it only Chat shows, floating over the pane.
+    @Environment(\.transcriptInspectorFits) private var inspectorFits
     /// The Mac's "Open Settings" under a chat whose model is not set up: Settings at its Models pane.
     @Environment(\.transcriptOpenSummariesSettings) private var openSummariesSettings
     @Query private var matches: [Recording]
@@ -92,6 +95,15 @@ struct TranscriptView: View {
     @State private var playFilterKey: SpeakerKey?
     @State private var playFilterName = ""
 
+    // The glass build of 2026-12-19 (`transcript-redesign.md` "Glass build").
+    /// Mac: the inspector's state when the root hands no binding (closed until asked for).
+    @State private var ownInspector = TranscriptInspectorState(isOpen: false)
+    /// Mac: the voice being named in W6's popover on the people chips (a chip's or a turn name's Name action).
+    /// Change Speaker… and the ask row's No keep the sheet.
+    @State private var namingPopover: NameSpeakerContext?
+    /// Mac: counts the times the Chat tab was opened while this transcript showed; its field takes the focus on each.
+    @State private var chatFocusRequest = 0
+
     init(recordingID: UUID) {
         self.recordingID = recordingID
         _matches = Query(filter: #Predicate<Recording> { $0.id == recordingID })
@@ -103,7 +115,11 @@ struct TranscriptView: View {
                 content(recording)
             } else {
                 // Deleted while on screen (by sync from another device): `GoneModelObserver` pops this screen.
+                #if os(macOS)
+                Color.clear.macTranscriptPane(showsInspector: false, toolbar: { EmptyView() }, inspector: { EmptyView() })
+                #else
                 Color.clear.screenBackground()
+                #endif
             }
         }
         .toast(toast, systemImage: "checkmark", id: AX.Transcript.copiedToast)
@@ -165,9 +181,10 @@ struct TranscriptView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.tagsRequest)) { note in
             guard (note.object as? UUID) == recordingID else { return }
-            // Anchored to "Add tag" while the header is on screen; scrolled away, the sheet (as ⋯ Tags…).
+            // Anchored to "Add tag" while it is on screen (the pinned header, or the inspector's Info tab); otherwise
+            // the sheet (as ⋯ Tags…).
             #if os(macOS)
-            if scroll.headerOnScreen { showsTagPopover = true } else { showsTagSheet = true }
+            if macTagsLineOnScreen { showsTagPopover = true } else { showsTagSheet = true }
             #else
             showsTagSheet = true
             #endif
@@ -184,6 +201,12 @@ struct TranscriptView: View {
         // Where the audio is (§3.5): here, downloading, in iCloud, or only on the device that recorded it. Reading it
         // observes audio sync's `revision`, so the player appears when a download lands while this screen is open.
         let audio = env.audioState(recording)
+        let citations = ChatCitationContext(
+            duration: recording.duration,
+            // Times in answers play only with the audio here and no recording running.
+            linked: ChatCitations.isLinked(canPlay: audio.canPlay, recorderActive: env.recorder.isActive),
+            audioURL: audioURL(recording),
+            playAt: { t in playAt(t, recording: recording, state: state, audio: audio) })
         Group {
             if isProcessingLayout {
                 processingShell(recording, state, audio: audio)
@@ -228,11 +251,14 @@ struct TranscriptView: View {
             Text(discarding.map { TranscriptChips.discardMessage($0.name) } ?? "")
         }
         #if os(macOS)
-        // The Mac pane's header row (new home): Chat, Share ▾, Copy and ⋯, in place of the window toolbar's items.
-        // In a stack, not a safe-area bar: with a transcript too short to scroll the bar was placed in the window's title
-        // bar, above the pane, where nothing of it showed.
-        .macTopRow {
-            macPaneHeader(recording, state, audio: audio, processing: isProcessingLayout)
+        // The Mac pane (glass build of 2026-12-19): the toolbar groups in the top strip (Share, Copy, ⋯, then the
+        // inspector toggle), the transcript on the white pane, and the glass inspector beside it (Summary, Info, Chat),
+        // or over its trailing edge when the window has no room beside it.
+        .macTranscriptPane(showsInspector: inspectorShown(processing: isProcessingLayout),
+                           overlaysInspector: !inspectorFits) {
+            macToolbar(recording, state, audio: audio, processing: isProcessingLayout)
+        } inspector: {
+            macInspector(recording, state, audio: audio, citations: citations)
         }
         #endif
         .shareWithSheet($shareRequest)
@@ -240,15 +266,10 @@ struct TranscriptView: View {
         .untagQuestion($untagging, dialog: true) { q in
             perform { try env.store.removeTag(q.tagID, fromRecording: q.recordingID) }
         }
-        .modifier(ChatPresentation(chat: chat, showsChat: $showsChat, macPresented: macChatPresented,
+        .modifier(ChatPresentation(chat: chat, showsChat: $showsChat,
+                                   macShown: inspector.wrappedValue.showsChat, macFocusRequest: $chatFocusRequest,
                                    detent: $chatDetent, ready: !isProcessingLayout,
-                                   citations: ChatCitationContext(
-                                       duration: recording.duration,
-                                       // Times in answers play only with the audio here and no recording running.
-                                       linked: ChatCitations.isLinked(canPlay: audio.canPlay,
-                                                                      recorderActive: env.recorder.isActive),
-                                       audioURL: audioURL(recording),
-                                       playAt: { t in playAt(t, recording: recording, state: state, audio: audio) }),
+                                   citations: citations,
                                    onDismiss: {
                                        // A presentation that waited for the sheet to go (one sheet at a time).
                                        if let next = afterChat { afterChat = nil; next() }
@@ -398,8 +419,11 @@ struct TranscriptView: View {
             headline(recording)
             tagsLine(recording)
         }
-        #endif
+        // The pane's own white surface shows (`MacTranscriptPaneLayout`).
+        .scrollContentBackground(.hidden)
+        #else
         .screenBackground()
+        #endif
     }
 
     /// A pending paragraph plays from its start; tapping again while this file plays pauses (the processing layout
@@ -536,7 +560,7 @@ struct TranscriptView: View {
             }
         }
         #if os(macOS)
-        .pinnedTranscriptHeader { pinnedLines(recording, state) }
+        .pinnedTranscriptHeader { macPinnedLines(recording, state, hasAudio: audio.canPlay) }
         #endif
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 8) {
@@ -545,32 +569,45 @@ struct TranscriptView: View {
                     TranscriptPlayFilterBar(name: playFilterName) { playFilterKey = nil }
                         .transition(.opacity)
                 }
-                TranscriptPlayer(audioURL: url, peaks: recording.peaks, duration: recording.duration, turns: state.turns,
-                                 marks: recording.marks, slotForKey: { state.speaker($0)?.slot },
-                                 showsPlayer: !env.recorder.isActive, slot: .recording(audio, recording.id),
-                                 pulse: slotPulse, onScrub: { t in
-                                     playFilterKey = nil
-                                     seeked(to: t, state)
-                                 })
+                let playerBar = TranscriptPlayer(
+                    audioURL: url, peaks: recording.peaks, duration: recording.duration, turns: state.turns,
+                    marks: recording.marks, slotForKey: { state.speaker($0)?.slot },
+                    showsPlayer: !env.recorder.isActive, slot: .recording(audio, recording.id),
+                    pulse: slotPulse, onScrub: { t in
+                        playFilterKey = nil
+                        seeked(to: t, state)
+                    })
                 #if os(iOS)
-                // New home: "Ask about this conversation" opens the chat sheet (`transcript-redesign.md` "Chat entry").
-                if !isSearching, offersChat(state, processing: false) {
-                    TranscriptAskField { openChat(recording, state) }
-                        .padding(.horizontal, DS.Space.screenInset)
+                // One bottom bar (glass build of 2026-12-19, board P-Transcript): the player and, beside it, "Ask",
+                // which opens the chat sheet (`transcript-redesign.md` "Glass build").
+                HStack(alignment: .bottom, spacing: 0) {
+                    playerBar
+                    if !isSearching, offersChat(state, processing: false) {
+                        TranscriptAskField { openChat(recording, state) }
+                            .padding(.trailing, 12)
+                            .padding(.bottom, 2)
+                    }
                 }
+                #else
+                playerBar
                 #endif
             }
         }
         // The search field sits at the top; keep the player at the bottom behind the keyboard.
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .onChange(of: query) { hitIndex = 0 }
+        #if os(macOS)
+        // The pane's own white surface shows (`MacTranscriptPaneLayout`).
+        .scrollContentBackground(.hidden)
+        #else
         .screenBackground()
+        #endif
     }
 
     #if os(iOS)
-    /// The bar (tranche 2.6): only ⋯ and Copy, with the title in the middle once the in-content title has scrolled
-    /// away. The Mac has none: the pane's own header row (`macPaneHeader`) holds Chat, Share, Copy and ⋯. The classic
-    /// bar (the title, Chat, Share With… and Share in the toolbar) went with the old roots at the swap (2026-12-16).
+    /// The bar: ⋯, Share and Copy (Share since the glass build of 2026-12-19), with the title in the middle once the
+    /// in-content title has scrolled away. The Mac has none: the pane's top strip (`macToolbar`) holds Share, Copy, ⋯
+    /// and the inspector toggle.
     @ToolbarContentBuilder
     private func toolbar(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
                          processing: Bool) -> some ToolbarContent {
@@ -584,72 +621,238 @@ struct TranscriptView: View {
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .trailingBar) {
             moreMenu(recording, state, audio: audio, processing: processing)
+            shareButton(recording, processing: processing)
             copyControl(recording, state, processing: processing)
+        }
+    }
+
+    /// Share, in the bar (board P-Transcript): opens the share sheet, and names the first person the recording is
+    /// shared with ("Sam"). Where sharing is not available (Sync with iCloud off) it shares the transcript's text
+    /// file, as the Copy menu's Share… does.
+    @ViewBuilder
+    private func shareButton(_ recording: Recording, processing: Bool) -> some View {
+        if !processing, recording.stage == .ready, let owner = env.sync?.sharing {
+            let first = owner.index()?.badges(recordingID: recordingID).first?.name
+            Button { openShareSheet(recording) } label: {
+                if let first {
+                    Label(first, systemImage: "square.and.arrow.up").labelStyle(.titleAndIcon)
+                } else {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+            }
+            .tint(DS.Colour.ink)
+            .accessibilityLabel(first.map { SharingCopy.sharedLine([$0]) } ?? "Share")
+            .accessibilityIdentifier(AX.Transcript.shareButton)
+        } else if let share = shareExport(recording, processing: processing) {
+            ShareLink(item: share, preview: SharePreview(share.fileName)) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            .tint(DS.Colour.ink)
+            .accessibilityIdentifier(AX.Transcript.shareButton)
         }
     }
     #endif
 
+    // MARK: Mac pane: toolbar and inspector (glass build of 2026-12-19)
+
+    /// The inspector's state: the root's (kept across recordings), else this view's own.
+    private var inspector: Binding<TranscriptInspectorState> { inspectorBinding ?? $ownInspector }
+
+    /// The inspector is drawn: on the Mac's ready layout while it is open, beside the transcript when the window has
+    /// room, else only at its Chat tab (floating over the pane, so chat stays in reach in a narrow window). While it
+    /// is not drawn, everything it would hold is in the transcript column, as before the glass build. Never on the
+    /// iPhone.
+    private func inspectorShown(processing: Bool) -> Bool {
+        #if os(macOS)
+        let value = inspector.wrappedValue
+        return !processing && value.isOpen && (inspectorFits || value.tab == .chat)
+        #else
+        return false
+        #endif
+    }
+
     #if os(macOS)
-    /// The Mac pane's header row in the new home (`transcript-redesign.md` "Mac transcript pane"): at the right "Chat"
-    /// (a toggle, pressed while the panel is open; ⌘J still works), "Share ▾" (Share With…, Share…, Export…), Copy and
-    /// ⋯. The title and subtitle are the content's own `TranscriptHeadline`, pinned under this row.
-    private func macPaneHeader(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
-                               processing: Bool) -> some View {
-        let share = shareExport(recording, processing: processing)
-        let chatOpen = macChatPresented?.wrappedValue ?? showsChat
-        let copy = SharingCopy(platform: .mac)
-        return HStack(spacing: 8) {
-            Spacer(minLength: 0)
-            if offersChat(state, processing: processing) {
-                // An on/off toggle for the side panel, like Mail's and Xcode's: filled in the accent while the panel
-                // is open, plain while it is closed, with the panel's own symbol (2026-12-18).
-                let toggle = Button {
-                    toggleChat(recording, state)
-                } label: {
-                    Label(SummaryCopy.chatToolbar, systemImage: "sidebar.trailing")
-                }
-                Group {
-                    if chatOpen {
-                        toggle.buttonStyle(.borderedProminent).tint(DS.Colour.accent)
-                    } else {
-                        toggle.buttonStyle(.bordered).tint(DS.Colour.ink)
-                    }
-                }
-                .help(chatOpen ? SummaryCopy.chatToolbarHideHelp : SummaryCopy.chatToolbarHelp)
-                .accessibilityLabel(SummaryCopy.chatToolbar)
-                .accessibilityValue(chatOpen ? "On" : "Off")
-                .accessibilityAddTraits(chatOpen ? .isSelected : [])
-                .accessibilityIdentifier(AX.Transcript.chatToggle)
-            }
-            if !processing, !state.turns.isEmpty {
-                Menu {
-                    if recording.stage == .ready, env.sync?.sharing != nil {
-                        Button(copy.shareWith, systemImage: "person.2") { openShareSheet(recording) }
-                            .accessibilityIdentifier(AX.Transcript.shareMenuShareWith)
-                    }
-                    if let share {
-                        ShareLink(item: share, preview: SharePreview(share.fileName)) {
-                            Label("Share…", systemImage: "square.and.arrow.up")
-                        }
-                        .accessibilityIdentifier(AX.Transcript.Menu.shareText)
-                    }
-                    Button("Export…", systemImage: "square.and.arrow.down") { startExport(recording) }
-                        .accessibilityIdentifier(AX.Transcript.shareMenuExport)
-                } label: {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                }
-                .menuStyle(.button)
-                .buttonStyle(.bordered)
-                .tint(DS.Colour.ink)
-                .fixedSize()
-                .help("Share transcript")
-                .accessibilityIdentifier(AX.Transcript.shareMenu)
-            }
-            copyControl(recording, state, processing: processing)
-            moreMenu(recording, state, audio: audio, processing: processing)
+    /// The tags line is on screen for ⌘T's popover: in the pinned header, or on the inspector's Info tab.
+    private var macTagsLineOnScreen: Bool {
+        guard let recording = matches.first else { return false }
+        if recording.stage.isProcessing || recording.stage == .capturing || completing { return true }
+        return !inspectorShown(processing: false) || inspector.wrappedValue.tab == .info
+    }
+
+    /// The transcript's groups in the pane's top strip (board Main): "Share  Copy  ⋯" in one glass group and the
+    /// inspector toggle in a second. They sit in the `MacHomeMetrics.toolbarReserve` the top bar keeps free, and drop
+    /// their titles when even that is too narrow. The pane header's Chat toggle is gone: Chat is the inspector's third
+    /// tab (⌘J still opens it).
+    private func macToolbar(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
+                            processing: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            macToolbarRow(recording, state, audio: audio, processing: processing, titles: true)
+            macToolbarRow(recording, state, audio: audio, processing: processing, titles: false)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .frame(maxWidth: MacHomeMetrics.toolbarReserve - GlassMetrics.barInset, alignment: .trailing)
+    }
+
+    private func macToolbarRow(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
+                               processing: Bool, titles: Bool) -> some View {
+        let share = shareExport(recording, processing: processing)
+        let copy = SharingCopy(platform: .mac)
+        let shown = inspectorShown(processing: processing)
+        // In a window too narrow for it the inspector opens only at Chat (⌘J, ⋯); the toggle can still close it.
+        let canToggle = !processing && (shown || inspectorFits)
+        return HStack(spacing: 8) {
+            GlassToolbarGroup {
+                if !processing, !state.turns.isEmpty {
+                    Menu {
+                        if recording.stage == .ready, env.sync?.sharing != nil {
+                            Button(copy.shareWith, systemImage: "person.2") { openShareSheet(recording) }
+                                .accessibilityIdentifier(AX.Transcript.shareMenuShareWith)
+                        }
+                        if let share {
+                            ShareLink(item: share, preview: SharePreview(share.fileName)) {
+                                Label("Share…", systemImage: "square.and.arrow.up")
+                            }
+                            .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+                        }
+                        Button("Export…", systemImage: "square.and.arrow.down") { startExport(recording) }
+                            .accessibilityIdentifier(AX.Transcript.shareMenuExport)
+                    } label: {
+                        GlassToolbarLabel(titles ? "Share" : nil, systemImage: "square.and.arrow.up")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Share transcript")
+                    .accessibilityLabel("Share")
+                    .accessibilityIdentifier(AX.Transcript.shareMenu)
+                }
+                copyControl(recording, state, processing: processing, titles: titles)
+                moreMenu(recording, state, audio: audio, processing: processing)
+            }
+            GlassToolbarGroup {
+                GlassToolbarButton(systemImage: "sidebar.right", isOn: shown,
+                                   help: shown ? "Hide Inspector" : "Show Inspector", id: AX.Inspector.toggle) {
+                    inspector.wrappedValue.isOpen = !shown
+                }
+                .disabled(!canToggle)
+                .accessibilityValue(shown ? "On" : "Off")
+            }
+        }
+    }
+
+    /// The inspector's content: Summary (the Summary section, moved from the column), Info, and Chat when chat is
+    /// offered for this recording.
+    private func macInspector(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
+                              citations: ChatCitationContext) -> some View {
+        let tabs: [TranscriptInspectorTab] = offersChat(state, processing: false) ? [.summary, .info, .chat]
+            : [.summary, .info]
+        return TranscriptInspectorView(
+            tab: Binding(get: { inspector.wrappedValue.tab }, set: { inspector.wrappedValue.tab = $0 }),
+            tabs: tabs,
+            summary: { SummarySection(recording: recording, onChat: nil) },
+            info: { inspectorInfo(recording, state, audio: audio) },
+            chat: {
+                // Made when the tab first shows (`ChatPresentation`): at once when the person opens it, after the
+                // selection has rested when it was open on arrival.
+                if let chat {
+                    ChatPanel(chat: chat, onOpenSettings: openSummariesSettings,
+                              onNewChat: { ensureChat(recording, state, replacing: true) },
+                              answerText: citations.answerText, onPlayAt: citations.playAt,
+                              focusRequest: chatFocusRequest, showsHeader: false)
+                }
+            })
+    }
+
+    /// The Info tab (board M-Transcript-Info): the people with their talk time (each chip keeps its menu), the space,
+    /// the tags, the sections with Find Sections, who it is shared with, and the source and audio lines. Every control
+    /// is the one the header had, moved; a section with nothing to show is left out.
+    @ViewBuilder
+    private func inspectorInfo(_ recording: Recording, _ state: TranscriptViewState,
+                               audio: RecordingAudioState) -> some View {
+        let people = TranscriptInfo.people(state.speakers, meProfileID: profiles.first(where: { $0.isMe })?.id)
+        if state.phase == .ready, !people.isEmpty {
+            TranscriptInfoSection("People") {
+                Text(TranscriptInfo.talkTimeHeading)
+                    .font(.system(size: 11))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .accessibilityHidden(true)
+            } lines: {
+                peopleChips(recording, state, talk: people)
+            }
+        }
+        if recording.stage != .capturing {
+            TranscriptInfoSection("Space") {
+                Button { openSpaceControl(recording) } label: {
+                    HStack(spacing: 4) {
+                        Text(TranscriptSubtitle.spaceName(spaceID: recording.spaceID, spaces: Spaces.items(allTags))
+                             ?? "No space")
+                            .font(DS.Typo.callout14.weight(.medium))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(DS.Colour.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(DS.Colour.ink)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Moves this recording to another space")
+                .accessibilityIdentifier(AX.Inspector.space)
+            }
+        }
+        TranscriptInfoSection("Tags") {
+            tagsLine(recording)
+        }
+        if !state.turns.isEmpty, offersFindSections(recording, state) || !recording.sections.sections.isEmpty {
+            TranscriptInfoSection("Sections") {
+                sectionsMenu(recording, state)
+            }
+        }
+        if recording.stage == .ready, let owner = env.sync?.sharing, let index = owner.index(),
+           !index.badges(recordingID: recordingID).isEmpty {
+            TranscriptInfoSection("Shared with") {
+                Button("Change…") { openShareSheet(recording) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(DS.Colour.accentText)
+                    .accessibilityIdentifier(AX.Inspector.sharedChange)
+            } lines: {
+                TranscriptSharingLine(recordingID: recordingID) { openShareSheet(recording) }
+            }
+        }
+        let source = sourceLine(recording)
+        let audioText = env.copy.audioBanner(audio)?.text
+        if source != nil || audioText != nil {
+            TranscriptInfoSection("Source") {
+                if let source { TranscriptInfoLine(text: source, id: AX.Inspector.source) }
+                if let audioText { TranscriptInfoLine(text: audioText, id: AX.Inspector.audio) }
+            }
+        }
+    }
+
+    /// "Microphone and Mac audio · recorded on a Mac" (`TranscriptInfo.sourceLine`); nil for an imported file and for
+    /// a recording that does not say which kind of device made it. It never says "this Mac": a recording does not
+    /// say which Mac made it, only that one did.
+    private func sourceLine(_ recording: Recording) -> String? {
+        guard recording.source != .imported, let channel = recording.captureChannel else { return nil }
+        let platform: DevicePlatform = channel == CaptureChannel.mac ? .mac
+            : (channel == CaptureChannel.ipad ? .iPad : .iPhone)
+        let sources: CaptureSources = CaptureDetail.decode(recording.captureDetailJSON)?.captureSources ?? .microphone
+        return TranscriptInfo.sourceLine(source: sources, platform: platform, onThisDevice: false)
+    }
+
+    /// Naming from a turn's name: W6's popover hangs on the person's chip, which is on the inspector's Info tab while
+    /// the inspector shows, so that tab comes forward first.
+    private func nameInPopover(_ context: NameSpeakerContext) {
+        if inspectorShown(processing: false), inspector.wrappedValue.tab != .info {
+            inspector.wrappedValue.tab = .info
+            Task { @MainActor in
+                await Task.yield()
+                namingPopover = context
+            }
+        } else {
+            namingPopover = context
+        }
     }
     #endif
 
@@ -660,7 +863,7 @@ struct TranscriptView: View {
                                           hideFillers: env.settings.removeFillers)
     }
 
-    /// ⋯ (the bar's, and the Mac pane header's in the new home).
+    /// ⋯ (the iPhone bar's, and the Mac toolbar group's).
     private func moreMenu(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
                           processing: Bool) -> some View {
         TranscriptMoreMenu(
@@ -678,14 +881,19 @@ struct TranscriptView: View {
             // even when chat can't run here, which then says why.
             onChat: offersChat(state, processing: processing) ? { openChat(recording, state) } : nil,
             canDelete: recording.stage != .capturing,
-            onDelete: { afterClosingChat { isConfirmingDelete = true } })
+            onDelete: { afterClosingChat { isConfirmingDelete = true } },
+            glass: Self.glassToolbar,
+            onFindSections: !processing && !state.turns.isEmpty && offersFindSections(recording, state)
+                ? { findSections() } : nil,
+            findingSections: env.summaries?.findingSections == recordingID)
         .tint(DS.Colour.ink)
     }
 
     /// Copy (shown whenever there is text: ready or failed with turns, also while a recording runs elsewhere, and the
     /// processing layout once paragraphs exist).
     @ViewBuilder
-    private func copyControl(_ recording: Recording, _ state: TranscriptViewState, processing: Bool) -> some View {
+    private func copyControl(_ recording: Recording, _ state: TranscriptViewState, processing: Bool,
+                             titles: Bool = true) -> some View {
         if !state.turns.isEmpty {
             CopyControl(layout: processing ? .processing : .ready, didCopy: didCopy,
                         onCopy: { style in
@@ -698,7 +906,8 @@ struct TranscriptView: View {
                         },
                         // iPhone: Share with… is in the Copy menu (the Mac has its own toolbar item).
                         onShareWith: Self.sharesInCopyMenu && !processing && recording.stage == .ready
-                            && env.sync?.sharing != nil ? { openShareSheet(recording) } : nil)
+                            && env.sync?.sharing != nil ? { openShareSheet(recording) } : nil,
+                        glass: Self.glassToolbar, showsTitle: titles)
                 .tint(DS.Colour.ink)
         }
     }
@@ -706,8 +915,11 @@ struct TranscriptView: View {
     /// iPhone: Share… is in the Copy menu. Mac: it is a toolbar item of its own, and the Copy menu offers Export….
     #if os(macOS)
     private static let sharesInCopyMenu = false
+    /// Copy and ⋯ are drawn for the Mac's glass toolbar group; the iPhone's are the navigation bar's own.
+    private static let glassToolbar = true
     #else
     private static let sharesInCopyMenu = true
+    private static let glassToolbar = false
     #endif
 
     // MARK: Header (redesign §2.3.2)
@@ -719,6 +931,9 @@ struct TranscriptView: View {
     ///
     /// On the Mac the title, people and tags (`pinnedLines`) stay above the scrolling part; the rest scrolls
     /// (2026-12-18, Liam: "keep the heading and meta data frozen (not the summary)").
+    ///
+    /// Glass build of 2026-12-19: on the Mac the ask row is pinned too, and while the inspector shows, "Shared with"
+    /// and the summary are in it, not here.
     @ViewBuilder
     private func header(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -729,34 +944,80 @@ struct TranscriptView: View {
         }
     }
 
-    /// The title block, the people chips and the tags line.
+    #if os(iOS)
+    /// The iPhone's title block (board P-Transcript): the title and meta line, the people and the tags on one line
+    /// while they fit in it (the tags under the people otherwise), the naming coach and the recognised line under
+    /// them, then Sections.
     @ViewBuilder
     private func pinnedLines(_ recording: Recording, _ state: TranscriptViewState) -> some View {
         headline(recording)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 6) {
+                peopleChips(recording, state)
+                tagsLine(recording)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                peopleChips(recording, state)
+                tagsLine(recording)
+            }
+        }
+        namingLines(state)
+        sectionsMenu(recording, state)
+    }
+    #else
+    /// The Mac's pinned header (glass build of 2026-12-19): the title and meta line, the ask row, the naming coach
+    /// and the recognised line. While the inspector shows, the people, tags and sections are on its Info tab; while it
+    /// does not, they are here, as before (2026-12-18, Liam: "keep the heading and meta data frozen").
+    @ViewBuilder
+    private func macPinnedLines(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
+        headline(recording)
+        if !inspectorShown(processing: false) {
+            peopleChips(recording, state)
+            // Find Sections and the jump list are with the tags (2026-12-18, Liam), so they stay in reach while reading.
+            HStack(alignment: .center, spacing: 12) {
+                tagsLine(recording)
+                sectionsMenu(recording, state)
+                Spacer(minLength: 0)
+            }
+        }
+        askRow(recording, state, hasAudio: hasAudio)
+        namingLines(state)
+    }
+    #endif
+
+    /// The people chips with their menus (`TranscriptChips`); with `talk`, one to a row over a talk-time bar (the
+    /// Mac inspector's Info tab). W6's naming popover hangs on them (the iPhone names in a sheet).
+    @ViewBuilder
+    private func peopleChips(_ recording: Recording, _ state: TranscriptViewState,
+                             talk: [TranscriptInfo.Person]? = nil) -> some View {
         let chips = TranscriptChips.chips(speakers: state.speakers, turnKeys: state.turns.map(\.effectiveSpeakerKey))
         if state.phase == .ready, !chips.isEmpty {
-            TranscriptPeopleChips(chips: chips) { chip, action in
+            TranscriptPeopleChips(chips: chips, talk: talk) { chip, action in
                 chipAction(chip, action, recording: recording, state: state)
             }
             .equatable()
+            .namingPopover($namingPopover)
         }
-        // Find Sections and the jump list are with the tags (2026-12-18, Liam), so they stay in reach while reading.
-        #if os(macOS)
-        HStack(alignment: .center, spacing: 12) {
-            tagsLine(recording)
-            sectionsMenu(recording, state)
-            Spacer(minLength: 0)
+    }
+
+    /// W6's naming coach card and "Recognised Karan" line, under the people (ready layout only).
+    @ViewBuilder
+    private func namingLines(_ state: TranscriptViewState) -> some View {
+        if state.phase == .ready {
+            NamingCoachCard(recordingID: recordingID, speakers: state.speakers)
+            RecognisedLine(speakers: state.speakers)
         }
-        #else
-        tagsLine(recording)
-        sectionsMenu(recording, state)
-        #endif
+    }
+
+    /// Find Sections is offered for this recording (`tag-sections.md`): models here, and 10 minutes or more.
+    private func offersFindSections(_ recording: Recording, _ state: TranscriptViewState) -> Bool {
+        env.summaries != nil && recording.duration >= RecordingSections.minAIRecordingSeconds
     }
 
     @ViewBuilder
     private func sectionsMenu(_ recording: Recording, _ state: TranscriptViewState) -> some View {
         let sections = recording.sections
-        let finds = env.summaries != nil && recording.duration >= RecordingSections.minAIRecordingSeconds
+        let finds = offersFindSections(recording, state)
         if !state.turns.isEmpty, finds || !sections.sections.isEmpty {
             SectionsJumpMenu(sections: sections, jump: { jumpToSection($0.start, state) },
                              findSections: finds ? { findSections() } : nil,
@@ -830,9 +1091,13 @@ struct TranscriptView: View {
         switch action {
         case .name:
             let rest = state.speakersNeedingName.map(\.key).filter { $0 != key }
-            afterClosingChat {
-                router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key, mode: .name, followUps: rest))
-            }
+            let context = NameSpeakerContext(recordingID: recordingID, key: key, mode: .name, followUps: rest)
+            #if os(macOS)
+            // The Mac names in W6's popover on the chip (glass build); Rename… and This isn't Karan keep the sheet.
+            namingPopover = context
+            #else
+            afterClosingChat { router.nameSpeaker(context) }
+            #endif
         case .rename:
             afterClosingChat { router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key, mode: .name)) }
         case .notThisPerson:
@@ -894,13 +1159,19 @@ struct TranscriptView: View {
     /// The header's tail: the ask row, "Shared with", the summary and the cards.
     @ViewBuilder
     private func headerTail(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
+        #if os(iOS)
+        // The Mac pins the ask row with the title (`macPinnedLines`).
         askRow(recording, state, hasAudio: hasAudio)
-        // Shared with someone: "Shared with Sam · Sending…"; a tap opens the share sheet.
-        if recording.stage == .ready {
-            TranscriptSharingLine(recordingID: recordingID) { openShareSheet(recording) }
+        #endif
+        // On the Mac, while the inspector shows, these two are in it (Info and Summary).
+        if !inspectorShown(processing: false) {
+            // Shared with someone: "Shared with Sam · Sending…"; a tap opens the share sheet.
+            if recording.stage == .ready {
+                TranscriptSharingLine(recordingID: recordingID) { openShareSheet(recording) }
+            }
+            // The Summary section (ready layout only; the processing layout and its completing hold have none).
+            SummarySection(recording: recording, onChat: sectionChat(recording, state))
         }
-        // The Summary section (ready layout only; the processing layout and its completing hold have none).
-        SummarySection(recording: recording, onChat: sectionChat(recording, state))
         switch state.banner {
         case .failed(let message):
             FailedCard(message: message) {
@@ -980,7 +1251,12 @@ struct TranscriptView: View {
         switch speaker.chipStyle {
         case .unnamed, .suggested:
             let rest = state.speakersNeedingName.map(\.key).filter { $0 != speaker.key }
-            router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key, mode: .name, followUps: rest))
+            let context = NameSpeakerContext(recordingID: recordingID, key: speaker.key, mode: .name, followUps: rest)
+            #if os(macOS)
+            nameInPopover(context)
+            #else
+            router.nameSpeaker(context)
+            #endif
         case .filled:
             if let profileID = speaker.profileID {
                 router.path.append(.person(profileID))
@@ -1345,17 +1621,12 @@ struct TranscriptView: View {
     /// inspector (Mac).
     private func openChat(_ recording: Recording, _ state: TranscriptViewState) {
         ensureChat(recording, state)
-        if let macChatPresented { macChatPresented.wrappedValue = true } else { showsChat = true }
-    }
-
-    /// The Mac's toolbar Chat: shows or hides the inspector.
-    private func toggleChat(_ recording: Recording, _ state: TranscriptViewState) {
-        guard let macChatPresented else {
-            // No root binding (the new home's fallback): the panel's state is this view's own.
-            if showsChat { showsChat = false } else { openChat(recording, state) }
-            return
-        }
-        if macChatPresented.wrappedValue { macChatPresented.wrappedValue = false } else { openChat(recording, state) }
+        #if os(macOS)
+        // The inspector opens at its Chat tab (the same state as `MacSelection.chatOpen` and ⌘J).
+        inspector.wrappedValue.setShowsChat(true)
+        #else
+        showsChat = true
+        #endif
     }
 
     /// The iPhone's chat button at the foot of the Summary section: only when chat can run for this transcript (the
@@ -1488,7 +1759,7 @@ extension View {
     }
 
     #if os(macOS)
-    /// Lines that stay above a transcript while it scrolls, on the pane's own ground with a hairline under them.
+    /// Lines that stay above a transcript while it scrolls, on the pane's own surface with a hairline under them.
     func pinnedTranscriptHeader<Lines: View>(@ViewBuilder _ lines: () -> Lines) -> some View {
         macTopRow {
             VStack(alignment: .leading, spacing: 12) { lines() }
@@ -1499,13 +1770,13 @@ extension View {
         }
     }
 
-    /// `row` fixed above this view, on the transcript's ground.
+    /// `row` fixed above this view. It draws no background: the white pane under it shows
+    /// (`MacTranscriptPaneLayout`, glass build of 2026-12-19).
     func macTopRow<Row: View>(@ViewBuilder _ row: () -> Row) -> some View {
         VStack(spacing: 0) {
             row()
             self
         }
-        .background(DS.Colour.ground)
     }
     #endif
 }
@@ -1556,10 +1827,19 @@ extension EnvironmentValues {
     /// tranche 3b). The Mac's home puts the keyboard focus back (the transcript, or the timeline after a row's
     /// Rename…), which the field's end left nowhere.
     @Entry var transcriptTitleKeyboardEnd: (() -> Void)? = nil
-    /// The Mac's chat inspector, shown or hidden across recordings (`MacSelection.chatOpen`). Nil on the iPhone.
+    /// Until the glass build of 2026-12-19 the Mac's chat panel, shown or hidden across recordings. No transcript
+    /// reads it now: chat is the inspector's Chat tab (`transcriptInspector`, whose `showsChat` is
+    /// `MacSelection.chatOpen`).
     @Entry var transcriptChatPresented: Binding<Bool>? = nil
     /// The Mac's Settings at its Summaries tab ("Open Settings" under a chat whose model is not set up).
     @Entry var transcriptOpenSummariesSettings: (() -> Void)? = nil
+    /// The Mac transcript's inspector (glass build of 2026-12-19): open or closed and its tab, kept across recordings
+    /// (`MacSelection.inspector`, set by `MacHomeDetail`). Nil on the iPhone and wherever no inspector is offered.
+    @Entry var transcriptInspector: Binding<TranscriptInspectorState>? = nil
+    /// Whether the window is wide enough for the inspector beside the transcript (`MacHomeLayout.fit`). While false
+    /// the inspector is not drawn beside it; only its Chat tab still shows when asked for, floating over the
+    /// transcript pane's trailing edge (so ⌘J always does something).
+    @Entry var transcriptInspectorFits: Bool = true
 }
 
 extension FocusedValues {
@@ -1568,15 +1848,20 @@ extension FocusedValues {
 }
 
 /// Where the chat panel shows (`summaries-ui.md` "Decisions: chat UI"): on the iPhone a sheet with medium and large
-/// detents that leaves the transcript usable up to medium; on the Mac a trailing column (`MacChatColumn`), open while
-/// `MacSelection.chatOpen` is and the transcript is ready (a recording still processing shows none). Both show on the
-/// ready layout only. The chat is made when the panel first shows (`ensureChat`): at once when the user opens it, and
-/// on the Mac, arriving at a recording with the inspector open already, only once the selection has rested there a
-/// moment, so arrowing through the list never decodes, indexes and prepares a chat for every row it passes.
+/// detents that leaves the transcript usable up to medium; on the Mac the inspector's Chat tab (glass build of
+/// 2026-12-19; the transcript draws `ChatPanel` there itself, so on the Mac this modifier only decides when the chat is
+/// made). Both show on the ready layout only. The chat is made when the panel first shows (`ensureChat`): at once when
+/// the user opens it, and on the Mac, arriving at a recording with the Chat tab open already, only once the selection
+/// has rested there a moment, so arrowing through the list never decodes, indexes and prepares a chat for every row
+/// it passes.
 struct ChatPresentation: ViewModifier {
     let chat: TranscriptChat?
     @Binding var showsChat: Bool
-    let macPresented: Binding<Bool>?
+    /// Mac: the inspector shows its Chat tab (`TranscriptInspectorState.showsChat`).
+    var macShown: Bool = false
+    /// Mac: bumped each time the Chat tab is opened while this transcript shows; the panel's field then takes the
+    /// focus (not when the tab was already open on arrival).
+    var macFocusRequest: Binding<Int> = .constant(0)
     @Binding var detent: PresentationDetent
     let ready: Bool
     /// Times in answers that play (O2).
@@ -1588,44 +1873,18 @@ struct ChatPresentation: ViewModifier {
     /// clears the chat.
     var newChat: (() -> Void)? = nil
 
-    /// Mac: counts the times the panel was opened while this transcript showed; the panel's field takes the focus on
-    /// each (none when the panel was already open on arrival).
-    @State private var focusRequest = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// Mac: how long the selection rests on a recording before its open inspector makes the chat.
+    /// Mac: how long the selection rests on a recording before its open Chat tab makes the chat.
     static let restDelay: Duration = .milliseconds(400)
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        // A root that hands no `transcriptChatPresented` binding (the new home's, until it does) keeps the panel's
-        // state here, per transcript.
-        let shown = ready && (macPresented?.wrappedValue ?? showsChat)
-        let close = {
-            if let macPresented { macPresented.wrappedValue = false } else { showsChat = false }
-        }
-        // A plain column, not `.inspector`: that is an AppKit split view, which laid a transcript too short to scroll out
-        // under the window's title bar, hiding its Chat / Share / Copy row (2026-12-18).
-        HStack(spacing: 0) {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if shown {
-                MacChatColumn {
-                    if let chat {
-                        ChatPanel(chat: chat, onOpenSettings: onOpenSettings, onNewChat: newChat,
-                                  answerText: citations.answerText, onPlayAt: citations.playAt,
-                                  onClose: close, focusRequest: focusRequest)
-                    }
-                }
-                .transition(.move(edge: .trailing))
-            }
-        }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: shown)
-            // Opened (⌘J, the toolbar, ⋯), or ready again after processing: at once, with the field focused.
+        let shown = ready && macShown
+        content
+            // Opened (⌘J, the Chat tab, ⋯), or ready again after processing: at once, with the field focused.
             .onChange(of: shown) { _, shown in
                 if shown {
                     ensureChat()
-                    focusRequest += 1
+                    macFocusRequest.wrappedValue += 1
                 }
             }
             // Shown on arrival (the inspector stays open across recordings): after the selection rests. Choosing
@@ -1653,39 +1912,6 @@ struct ChatPresentation: ViewModifier {
         #endif
     }
 }
-
-#if os(macOS)
-/// The chat's column at the right of a transcript, 280 to 420 wide; its leading edge drags, and the width is kept.
-private struct MacChatColumn<Panel: View>: View {
-    @ViewBuilder var panel: Panel
-    @AppStorage("mac.chatColumnWidth") private var width = 320.0
-    @State private var start: Double?
-
-    var body: some View {
-        ZStack { panel }
-            .frame(width: width)
-            .frame(maxHeight: .infinity)
-            .background(DS.Colour.ground)
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(DS.Colour.divider)
-                    .frame(width: 1)
-                    .frame(width: 10)
-                    .contentShape(Rectangle())
-                    .pointerStyle(.columnResize)
-                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                        .onChanged { value in
-                            let from = start ?? width
-                            start = from
-                            width = min(max(from - value.translation.width, 280), 420)
-                        }
-                        .onEnded { _ in start = nil })
-                    .offset(x: -5)
-                    .accessibilityHidden(true)
-            }
-    }
-}
-#endif
 
 /// What the chat panel needs for times in answers that play (O2): the recording's length (a time past it stays text),
 /// whether its audio can play here now, its audio file (the iPhone header's play/pause) and what a chosen time does.

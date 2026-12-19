@@ -149,7 +149,7 @@ import TranscribeMCPHost
     var body: some Scene {
         Window("Transcribe", id: "main") {
             MacRootView()
-                .frame(minWidth: 1080, minHeight: 600)
+                .frame(minWidth: MacHomeLayout.minWindow.width, minHeight: MacHomeLayout.minWindow.height)
                 .modifier(ClaudePairingAlert())
                 .modifier(SceneEnvironment(env: env, claude: claude, updater: updater, router: router, selection: selection,
                                            shortcuts: shortcuts))

@@ -197,51 +197,87 @@ struct CopyControl: View {
     /// item of its own).
     var onShareWith: (() -> Void)? = nil
 
+    /// Mac (glass build of 2026-12-19): drawn for a `GlassToolbarGroup`: "Copy" as a `GlassToolbarButton` (a click
+    /// copies with speakers and times) and a small arrow after it that opens the same menu.
+    var glass: Bool = false
+    /// The glass form's title; false leaves the symbol alone (a narrow window).
+    var showsTitle: Bool = true
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Menu {
-            Button(withTimesTitle, systemImage: "doc.on.doc") { onCopy(.withSpeakersAndTimes) }
-                .accessibilityIdentifier(AX.Transcript.CopyMenu.withSpeakers)
-            Button(Self.title("Copy text only", mac: "Copy Text Only"), systemImage: "text.alignleft") { onCopy(.textOnly) }
-                .accessibilityIdentifier(AX.Transcript.CopyMenu.textOnly)
-            if let onCopySummary {
-                Button(SummaryCopy().copySummary, systemImage: "text.append", action: onCopySummary)
-                    .accessibilityIdentifier(AX.Transcript.CopyMenu.summary)
-            }
-            if share != nil || onExport != nil || onShareWith != nil {
-                Divider()
-            }
-            if let share {
-                ShareLink(item: share, preview: SharePreview(share.fileName)) {
-                    Label("Share…", systemImage: "square.and.arrow.up")
+        if glass {
+            HStack(spacing: 0) {
+                GlassToolbarButton(showsTitle ? "Copy" : nil, systemImage: didCopy ? "checkmark" : "doc.on.doc",
+                                   help: Self.title("Copy with speakers and times", mac: "Copy with Speakers and Times (⇧⌘C)"),
+                                   id: AX.Transcript.copyButton) {
+                    onCopy(.withSpeakersAndTimes)
                 }
-                .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+                Menu {
+                    items
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(DS.Colour.secondary)
+                        .frame(width: 16, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(Self.title("Copy options", mac: "Copy Options"))
+                .accessibilityLabel("Copy options")
+                .accessibilityIdentifier(AX.Transcript.copyMenuArrow)
             }
-            if let onShareWith {
-                Button(SharingCopy(platform: .current).shareWith, systemImage: "person.2", action: onShareWith)
-                    .accessibilityIdentifier(AX.Transcript.copyMenuShareWith)
+        } else {
+            Menu {
+                items
+            } label: {
+                Label("Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            } primaryAction: {
+                onCopy(.withSpeakersAndTimes)
             }
-            #if os(macOS)
-            if let onExport {
-                Button("Export…", systemImage: "square.and.arrow.down", action: onExport)
-                    .accessibilityIdentifier(AX.Transcript.CopyMenu.export)
-            }
+            #if os(iOS)
+            // The Mac shows the menu arrow (a click on the body copies, the arrow opens the menu): with it hidden the
+            // menu opened only on a press and hold, which nothing on screen suggests (F2, 2026-12-04).
+            .menuIndicator(.hidden)
             #endif
-        } label: {
-            Label("Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-        } primaryAction: {
-            onCopy(.withSpeakersAndTimes)
+            .help(Self.title("Copy with speakers and times", mac: "Copy with Speakers and Times (⇧⌘C)"))
+            .accessibilityLabel(Self.title("Copy with speakers and times", mac: "Copy transcript"))
+            .accessibilityIdentifier(AX.Transcript.copyButton)
         }
-        #if os(iOS)
-        // The Mac shows the menu arrow (a click on the body copies, the arrow opens the menu): with it hidden the menu
-        // opened only on a press and hold, which nothing on screen suggests (F2, 2026-12-04).
-        .menuIndicator(.hidden)
+    }
+
+    @ViewBuilder private var items: some View {
+        Button(withTimesTitle, systemImage: "doc.on.doc") { onCopy(.withSpeakersAndTimes) }
+            .accessibilityIdentifier(AX.Transcript.CopyMenu.withSpeakers)
+        Button(Self.title("Copy text only", mac: "Copy Text Only"), systemImage: "text.alignleft") { onCopy(.textOnly) }
+            .accessibilityIdentifier(AX.Transcript.CopyMenu.textOnly)
+        if let onCopySummary {
+            Button(SummaryCopy().copySummary, systemImage: "text.append", action: onCopySummary)
+                .accessibilityIdentifier(AX.Transcript.CopyMenu.summary)
+        }
+        if share != nil || onExport != nil || onShareWith != nil {
+            Divider()
+        }
+        if let share {
+            ShareLink(item: share, preview: SharePreview(share.fileName)) {
+                Label("Share…", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+        }
+        if let onShareWith {
+            Button(SharingCopy(platform: .current).shareWith, systemImage: "person.2", action: onShareWith)
+                .accessibilityIdentifier(AX.Transcript.copyMenuShareWith)
+        }
+        #if os(macOS)
+        if let onExport {
+            Button("Export…", systemImage: "square.and.arrow.down", action: onExport)
+                .accessibilityIdentifier(AX.Transcript.CopyMenu.export)
+        }
         #endif
-        .help(Self.title("Copy with speakers and times", mac: "Copy with Speakers and Times (⇧⌘C)"))
-        .accessibilityLabel(Self.title("Copy with speakers and times", mac: "Copy transcript"))
-        .accessibilityIdentifier(AX.Transcript.copyButton)
     }
 
     private var withTimesTitle: String {

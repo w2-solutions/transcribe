@@ -19,6 +19,11 @@ import UniformTypeIdentifiers
 /// place and Show, the shared copies, who a recording is shared with, a dismissed ask), and each row is drawn again
 /// only when its own entry changed (`HomeTimelineRowCell`, equatable); a row's live status is read by the row itself
 /// (smooth scrolling, 2026-12-17; `home-scroll.md`). The iPhone's tab and screen are called Home since 2026-12-17.
+///
+/// Glass build of 2026-12-19 (boards P-Home and P-Home-First; `iphone-glass.md`): until a space exists the header is a
+/// plain "Home" title (the switcher takes its place with the first space) and New Space… is in the ⋯ menu; an empty
+/// library shows the first-run home (the promise, three steps, the setup card, "Tap to start your first recording"
+/// and "or import an audio file"); a row's Yes shows the naming payoff toast.
 struct HomeView: View {
     /// What a tap on a row opens.
     enum Opening: Equatable {
@@ -29,6 +34,8 @@ struct HomeView: View {
 
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
+    /// The naming payoff toast's host (`discardUndoHost`, at the root); nil where none is above.
+    @Environment(\.showNamingPayoff) private var showNamingPayoff
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
     @Query(sort: \Folder.createdAt) private var folders: [Folder]
     @Query private var profiles: [VoiceProfile]
@@ -43,6 +50,8 @@ struct HomeView: View {
     @State private var alert: HomeAlert?
     @State private var isShowingAlwaysOnConsent = false
     @State private var isImporterPresented = false
+    /// "New Space…" in the ⋯ menu.
+    @State private var isShowingNewSpace = false
     @State private var importer = HomeImport.shared
     /// Which parts of the Now card show, so its row is laid out again when they change (`NowCardKindProbe`).
     @State private var nowCardKind = ""
@@ -81,6 +90,13 @@ struct HomeView: View {
                                  onImported: { open(.recording($0)) }))
             .modifier(HomeToastHost(message: toast))
             .copyFeedbackToast()
+            // ⋯ → New Space…: the sheet the switcher's "+" opens; the new space is chosen, as there.
+            .sheet(isPresented: $isShowingNewSpace) {
+                NewSpaceSheet { id in
+                    isShowingNewSpace = false
+                    if let id { env.settings.selectedSpaceID = id }
+                }
+            }
             .onChange(of: importer.pickerRequested, initial: true) { _, requested in
                 guard requested else { return }
                 importer.pickerRequested = false
@@ -117,13 +133,34 @@ struct HomeView: View {
 
     // MARK: Header
 
-    /// The switcher filling the width, then the round ⋯ button (`home-timeline.md` "Recordings tab", 1).
+    /// The title, then the round ⋯ button (`home-timeline.md` "Recordings tab", 1). The title is a plain "Home" until
+    /// a space exists (board P-Home-First), then the space switcher filling the width.
     private func header(place: HomePlace, spaces: [SpaceItem]) -> some View {
         let known = Set(spaces.map(\.id))
         return HStack(alignment: .center, spacing: 8) {
-            SpaceSwitcherView(showsNewButton: true,
-                              hasRecordingInNoSpace: Spaces.anyInNoSpace(recordings.lazy.map(\.spaceID), known: known))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if Self.showsPlainTitle(spaces) {
+                Text(Self.plainTitle)
+                    .scaledFont(size: 34, weight: .bold, relativeTo: .largeTitle)
+                    .tracking(-0.4)
+                    .foregroundStyle(DS.Colour.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.leading, 4)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier(AX.Home.title)
+                    // What the switcher does when its spaces change: a stored choice with no space left is All.
+                    .onAppear {
+                        if let fallback = HomeScreen.fallbackSelection(env.settings.spaceSelection, spaces: spaces) {
+                            env.settings.spaceSelection = fallback
+                        }
+                    }
+            } else {
+                SpaceSwitcherView(showsNewButton: true,
+                                  hasRecordingInNoSpace: Spaces.anyInNoSpace(recordings.lazy.map(\.spaceID),
+                                                                             known: known))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             moreMenu(place: place)
         }
         .padding(.horizontal, 16)
@@ -132,18 +169,32 @@ struct HomeView: View {
         .background { DS.Colour.ground.ignoresSafeArea(edges: .top) }
     }
 
+    /// The plain title's word, and when it shows: the iPhone with no space yet. (The Mac has no title row here.)
+    private static let plainTitle = "Home"
+    private static func showsPlainTitle(_ spaces: [SpaceItem]) -> Bool {
+        #if os(iOS)
+        spaces.isEmpty
+        #else
+        false
+        #endif
+    }
+
     private func moreMenu(place: HomePlace) -> some View {
         let alwaysOn = alwaysOnAction
         return Menu {
             ForEach(HomeScreen.moreItems(scope: place.scope, alwaysOn: alwaysOn), id: \.self) { item in
                 moreItem(item, alwaysOn: alwaysOn)
             }
+            // New Space…: the only way to the first space now that the plain title has no "+" (glass build).
+            Divider()
+            Button(SpacesCopy.newSpaceButton, systemImage: "plus") { isShowingNewSpace = true }
+                .accessibilityIdentifier(AX.Home.More.newSpace)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(DS.Colour.ink)
                 .frame(width: 44, height: 44)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .glassDisc()
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -196,13 +247,18 @@ struct HomeView: View {
                     .padding(.bottom, 4)
                 // An empty library while the speech models get ready or failed to load: the full setup card (the Now
                 // card shows setup only with recordings; `NowCard.resolve`). Moved from the old Library at the swap.
-                if setupShown {
-                    ModelsCard()
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                }
-                if timeline.isEmpty {
-                    emptyState(place: place, setupShown: setupShown)
+                if Self.showsFirstRun(libraryIsEmpty: recordings.isEmpty, scope: place.scope, whose: whose) {
+                    // Board P-Home-First: the promise, the three steps, the setup card, then the nudge to the key.
+                    firstRun(setupShown: setupShown)
+                } else {
+                    if setupShown {
+                        ModelsCard()
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                    }
+                    if timeline.isEmpty {
+                        emptyState(place: place, setupShown: setupShown)
+                    }
                 }
             }
             .frame(maxWidth: .infinity)
@@ -285,6 +341,110 @@ struct HomeView: View {
         .accessibilityIdentifier(AX.Home.empty)
     }
 
+    // MARK: The first-run home
+
+    /// The first-run home shows on the iPhone while the library holds no recording at all, under All with Show at
+    /// Everything (an empty space or "Shared with me" keeps its own line).
+    private static func showsFirstRun(libraryIsEmpty: Bool, scope: TimelineScope, whose: WhoseFilter) -> Bool {
+        #if os(iOS)
+        libraryIsEmpty && scope == .all && whose == .all
+        #else
+        false
+        #endif
+    }
+
+    /// The three steps of the first-run home (board P-Home-First).
+    private static let firstSteps: [(title: String, detail: String)] = [
+        ("Record", "Words appear while people talk."),
+        ("Stop", "Transcribe works out who said what."),
+        ("Name a voice once", "That person is labelled automatically in every recording after."),
+    ]
+
+    /// Board P-Home-First: "Record a conversation. See who said what.", where it works, the three steps on a plain
+    /// card, the setup card while the speech models get ready (today's card, with its ids), then "Tap to start your
+    /// first recording" over "or import an audio file" and an arrow down to the record key.
+    private func firstRun(setupShown: Bool) -> some View {
+        let platform = DevicePlatform.current
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Record a conversation.\nSee who said what.")
+                    .scaledFont(size: 26, weight: .bold, relativeTo: .title)
+                    .tracking(-0.4)
+                    .foregroundStyle(DS.Colour.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                // The kit's own sentence about where it works (as "No recordings yet" said it).
+                Text("Transcribe works on this \(platform.noun), even offline.")
+                    .scaledFont(size: 15, relativeTo: .subheadline)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 4)
+            .padding(.top, 8)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(AX.Home.empty)
+
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(Array(Self.firstSteps.enumerated()), id: \.offset) { i, step in
+                    HStack(alignment: .top, spacing: 14) {
+                        Text(verbatim: "\(i + 1)")
+                            .scaledFont(size: 15, weight: .bold, relativeTo: .subheadline)
+                            .foregroundStyle(DS.Colour.ink)
+                            .frame(width: 30, height: 30)
+                            .background { Circle().fill(DS.Colour.neutralFill) }
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(step.title)
+                                .scaledFont(size: 17, weight: .semibold, relativeTo: .headline)
+                                .foregroundStyle(DS.Colour.ink)
+                            Text(step.detail)
+                                .scaledFont(size: 15, relativeTo: .subheadline)
+                                .foregroundStyle(DS.Colour.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Step \(i + 1): \(step.title). \(step.detail)")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surfaceCard(radius: 20)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.Home.firstSteps)
+
+            if setupShown { ModelsCard() }
+
+            VStack(spacing: 4) {
+                Text("Tap to start your first recording")
+                    .scaledFont(size: 17, weight: .semibold, relativeTo: .headline)
+                    .foregroundStyle(DS.Colour.ink)
+                    .multilineTextAlignment(.center)
+                Button { isImporterPresented = true } label: {
+                    Text("or import an audio file")
+                        .scaledFont(size: 15, relativeTo: .subheadline)
+                        .foregroundStyle(DS.Colour.accentText)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(importer.isImporting)
+                .accessibilityIdentifier(AX.Home.firstImport)
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(DS.Colour.record)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 28)
+            .padding(.bottom, 8)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+    }
+
     // MARK: Building the timeline
 
     /// The list for the place and Show, made again only when something it is made from changed (`HomeTimelineMemo.Key`;
@@ -341,15 +501,34 @@ struct HomeView: View {
 
     /// Yes names the speaker, No rejects the suggestion; then "Saved as Priya" or "Not Priya". A stale ask (answered
     /// or changed elsewhere) changes nothing and says nothing: the row redraws from the store.
+    ///
+    /// A Yes that named the voice shows the naming payoff toast in place of "Saved as Priya" where its host is above
+    /// (glass build, decision 1: "Priya · 14 turns labelled. Recognised automatically in new recordings."), and ends
+    /// the one-time naming prompt on this device.
     private func answer(_ ask: RowAsk, _ answer: RowAsk.Answer) {
         do {
+            // The turns Yes labels, counted before the save (every turn of that speaker in the recording).
+            let turns = answer == .yes ? labelledTurns(ask) : 0
             let result = try ask.answer(answer, using: env.store)
+            if answer == .yes, let result {
+                env.settings.namingCoachDone = true
+                if let showNamingPayoff {
+                    showNamingPayoff(NamingPayoff.saved(name: ask.suggestedName, turns: turns, result: result))
+                    return
+                }
+            }
             if answer == .no || result != nil {
                 toast = HomeToastMessage(text: ask.toast(for: answer))
             }
         } catch {
             show(error)
         }
+    }
+
+    /// How many turns the ask's speaker has in its recording (what a Yes labels), as the Name sheet counts them.
+    private func labelledTurns(_ ask: RowAsk) -> Int {
+        guard let recording = recordings.first(where: { $0.id == ask.recordingID }) else { return 0 }
+        return (recording.transcript?.turns ?? []).filter { $0.effectiveSpeakerKey == ask.key }.count
     }
 
     /// Move to Space (the row's menu and the swipe's dialog): by hand, so filing never moves it back.

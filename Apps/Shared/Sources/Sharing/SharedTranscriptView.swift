@@ -21,7 +21,9 @@ struct SharedTranscriptView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.transcriptPlaybackStarted) private var playbackStarted
-    @Environment(\.transcriptChatPresented) private var macChatPresented
+    /// The Mac's inspector (glass build of 2026-12-19): a shared copy shows its Summary and Chat tabs only.
+    @Environment(\.transcriptInspector) private var inspectorBinding
+    @Environment(\.transcriptInspectorFits) private var inspectorFits
     @Environment(\.transcriptOpenSummariesSettings) private var openSummariesSettings
 
     @State private var cache = DocumentCache()
@@ -53,6 +55,10 @@ struct SharedTranscriptView: View {
     @State private var chatDetent: PresentationDetent = .medium
     /// iPhone: a presentation waiting for the chat sheet to close.
     @State private var afterChat: (() -> Void)?
+    /// Mac: the inspector's state when the root hands no binding (closed until asked for).
+    @State private var ownInspector = TranscriptInspectorState(isOpen: false)
+    /// Mac: counts the times the Chat tab was opened while this copy showed; its field takes the focus on each.
+    @State private var chatFocusRequest = 0
 
     /// The player's bars: flat (the sender's peaks are never sent), in the speakers' colours.
     static let flatPeaks: [Float] = [0.35, 0.35]
@@ -63,7 +69,11 @@ struct SharedTranscriptView: View {
                 content(copy, shared)
             } else {
                 // Gone while on screen: the screen closes (iPhone) or the Mac's detail says why.
+                #if os(macOS)
+                Color.clear.macTranscriptPane(showsInspector: false, toolbar: { EmptyView() }, inspector: { EmptyView() })
+                #else
                 Color.clear.screenBackground()
+                #endif
             }
         }
         .toast(toast, systemImage: "checkmark", id: AX.Transcript.copiedToast)
@@ -104,11 +114,26 @@ struct SharedTranscriptView: View {
         let audio = shared.audioState(copyKey: copyKey)
         let url = shared.audioURL(copyKey: copyKey)
         let hasTranscript = copy.level?.includesTranscript == true && !copy.newerFormatOnly
+        let citations = ChatCitationContext(
+            duration: copy.duration,
+            linked: ChatCitations.isLinked(canPlay: audio.playableURL != nil, recorderActive: env.recorder.isActive),
+            audioURL: url,
+            playAt: { t in playAt(t, copy: copy, state: state, audio: audio, url: url) })
         return ready(copy, state, audio: audio, url: url, sender: sender, hasTranscript: hasTranscript)
             .navigationTitle(title)
             .macWindowTitle(title, subtitle: SharingCopy.fromLine(sender, date: copy.createdAt))
             .inlineNavigationTitle()
+            #if os(macOS)
+            // The same pane as the user's own transcript (glass build of 2026-12-19): Share, Copy and ⋯ in the top
+            // strip with the inspector toggle, and an inspector with Summary and Chat only.
+            .macTranscriptPane(showsInspector: inspectorShown(copy, state), overlaysInspector: !inspectorFits) {
+                macToolbar(copy, state, sender: sender, hasTranscript: hasTranscript)
+            } inspector: {
+                macInspector(copy, state, sender: sender, citations: citations)
+            }
+            #else
             .toolbar { toolbar(copy, state, sender: sender, hasTranscript: hasTranscript, audio: audio, url: url) }
+            #endif
             .overlay(alignment: .topLeading) { if env.config.uiTesting { chatProbe } }
             .transcriptExporter(isPresented: $isExporting, export: exportItem) { errorMessage = $0 }
             .confirmationDialog(SharingCopy.leaveTitle(sender), isPresented: $confirmingLeave,
@@ -119,14 +144,11 @@ struct SharedTranscriptView: View {
             } message: {
                 Text(SharingCopy(platform: .current).leaveMessage(sender))
             }
-            .modifier(ChatPresentation(chat: chat, showsChat: $showsChat, macPresented: macChatPresented,
+            .modifier(ChatPresentation(chat: chat, showsChat: $showsChat,
+                                       macShown: inspector.wrappedValue.showsChat,
+                                       macFocusRequest: $chatFocusRequest,
                                        detent: $chatDetent, ready: offersChat(copy, state),
-                                       citations: ChatCitationContext(
-                                           duration: copy.duration,
-                                           linked: ChatCitations.isLinked(canPlay: audio.playableURL != nil,
-                                                                          recorderActive: env.recorder.isActive),
-                                           audioURL: url,
-                                           playAt: { t in playAt(t, copy: copy, state: state, audio: audio, url: url) }),
+                                       citations: citations,
                                        onDismiss: { if let next = afterChat { afterChat = nil; next() } },
                                        onOpenSettings: openSummariesSettings,
                                        ensureChat: { ensureChat(copy, state) }))
@@ -258,7 +280,12 @@ struct SharedTranscriptView: View {
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .onChange(of: query) { hitIndex = 0 }
+        #if os(macOS)
+        // The pane's own white surface shows (`MacTranscriptPaneLayout`).
+        .scrollContentBackground(.hidden)
+        #else
         .screenBackground()
+        #endif
     }
 
     // MARK: Header
@@ -285,8 +312,11 @@ struct SharedTranscriptView: View {
                     .accessibilityIdentifier(AX.SharedTranscript.levelNote)
                     .staticTextOnMac()
             }
-            SharedSummarySection(copy: copy, senderName: sender,
-                                 onChat: sectionChat(copy, state))
+            // On the Mac, while the inspector shows, the summaries are on its Summary tab.
+            if !inspectorShown(copy, state) {
+                SharedSummarySection(copy: copy, senderName: sender,
+                                     onChat: sectionChat(copy, state))
+            }
         }
     }
 
@@ -324,63 +354,137 @@ struct SharedTranscriptView: View {
 
     // MARK: Toolbar
 
+    #if os(iOS)
     @ToolbarContentBuilder
     private func toolbar(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String, hasTranscript: Bool,
                          audio: SharedAudioState, url: URL) -> some ToolbarContent {
-        let share = hasTranscript ? exports.export(copy, document: cache.document(copy.transcriptData),
-                                                   hideFillers: env.settings.removeFillers) : nil
-        #if os(macOS)
-        ToolbarSpacer(.flexible, placement: .primaryAction)
-        if offersChat(copy, state) {
-            ToolbarItem(placement: .primaryAction) {
-                Button { toggleChat(copy, state) } label: {
-                    Label(SummaryCopy.chatToolbar, systemImage: "bubble.left.and.text.bubble.right")
-                }
-                .help(SummaryCopy.chatToolbarHelp)
-                .accessibilityLabel(SummaryCopy.chatToolbar)
-                .accessibilityIdentifier(AX.Transcript.toolbarChat)
-            }
-        }
-        if let share, !state.turns.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: share, preview: SharePreview(share.fileName)) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                }
-                .help("Share transcript")
-                .accessibilityLabel("Share transcript")
-                .accessibilityIdentifier(AX.Transcript.Menu.shareText)
-            }
-        }
-        #else
         // The title and "From Sam · date · length" in the bar's middle, as the user's own transcript has its title and
         // "date · length" there; the header below does not repeat them.
         ToolbarItem(placement: .principal) {
             barTitle(copy, sender: sender)
         }
         .sharedBackgroundVisibility(.hidden)
-        #endif
         ToolbarItemGroup(placement: .trailingBar) {
-            SharedTranscriptMenu(
-                hasTranscript: hasTranscript && !state.turns.isEmpty,
-                hideFillers: Binding(get: { env.settings.removeFillers }, set: { env.settings.removeFillers = $0 }),
-                senderName: sender,
-                copy: copy,
-                onFind: { openFind() },
-                onChat: offersChat(copy, state) ? { openChat(copy, state) } : nil,
-                onLeave: { afterClosingChat { confirmingLeave = true } })
-                .tint(DS.Colour.ink)
+            moreMenu(copy, state, sender: sender, hasTranscript: hasTranscript)
             if hasTranscript, !state.turns.isEmpty {
-                CopyControl(layout: .ready, didCopy: didCopy,
-                            onCopy: { style in
-                                SharedTranscriptCommands.copy(copy, style: style, hideFillers: env.settings.removeFillers)
-                            },
-                            share: Self.sharesInCopyMenu ? share : nil,
-                            onExport: { afterClosingChat { startExport(copy) } },
-                            onCopySummary: shownSummary(copy).map { summary in { copySummary(summary, copy: copy) } })
-                    .tint(DS.Colour.ink)
+                copyControl(copy, share: shareExport(copy, hasTranscript: hasTranscript))
             }
         }
     }
+    #endif
+
+    /// The Share… and Export… file of this copy (nil below the transcript level).
+    private func shareExport(_ copy: SharedCopy, hasTranscript: Bool) -> TranscriptExport? {
+        hasTranscript ? exports.export(copy, document: cache.document(copy.transcriptData),
+                                       hideFillers: env.settings.removeFillers) : nil
+    }
+
+    /// ⋯ (the iPhone bar's, and the Mac toolbar group's).
+    private func moreMenu(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String,
+                          hasTranscript: Bool) -> some View {
+        SharedTranscriptMenu(
+            hasTranscript: hasTranscript && !state.turns.isEmpty,
+            hideFillers: Binding(get: { env.settings.removeFillers }, set: { env.settings.removeFillers = $0 }),
+            senderName: sender,
+            copy: copy,
+            onFind: { openFind() },
+            onChat: offersChat(copy, state) ? { openChat(copy, state) } : nil,
+            onLeave: { afterClosingChat { confirmingLeave = true } },
+            glass: Self.glassToolbar)
+            .tint(DS.Colour.ink)
+    }
+
+    /// Copy (the transcript and audio levels).
+    private func copyControl(_ copy: SharedCopy, share: TranscriptExport?, titles: Bool = true) -> some View {
+        CopyControl(layout: .ready, didCopy: didCopy,
+                    onCopy: { style in
+                        SharedTranscriptCommands.copy(copy, style: style, hideFillers: env.settings.removeFillers)
+                    },
+                    share: Self.sharesInCopyMenu ? share : nil,
+                    onExport: { afterClosingChat { startExport(copy) } },
+                    onCopySummary: shownSummary(copy).map { summary in { copySummary(summary, copy: copy) } },
+                    glass: Self.glassToolbar, showsTitle: titles)
+            .tint(DS.Colour.ink)
+    }
+
+    // MARK: Mac pane: toolbar and inspector (glass build of 2026-12-19)
+
+    /// The inspector's state: the root's (kept across recordings), else this view's own.
+    private var inspector: Binding<TranscriptInspectorState> { inspectorBinding ?? $ownInspector }
+
+    /// The inspector is drawn (Mac only): open, and beside the transcript when the window has room, else only at its
+    /// Chat tab (floating over the pane). While it is not drawn the summaries are in the column, as before.
+    private func inspectorShown(_ copy: SharedCopy, _ state: TranscriptViewState) -> Bool {
+        #if os(macOS)
+        let value = inspector.wrappedValue
+        return value.isOpen && (inspectorFits || (value.tab == .chat && offersChat(copy, state)))
+        #else
+        return false
+        #endif
+    }
+
+    #if os(macOS)
+    /// As the user's own transcript's (`TranscriptView.macToolbar`): Share, Copy and ⋯ in one glass group, the
+    /// inspector toggle in a second. The window toolbar's Chat item is gone: Chat is the inspector's tab.
+    private func macToolbar(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String,
+                            hasTranscript: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            macToolbarRow(copy, state, sender: sender, hasTranscript: hasTranscript, titles: true)
+            macToolbarRow(copy, state, sender: sender, hasTranscript: hasTranscript, titles: false)
+        }
+        .frame(maxWidth: MacHomeMetrics.toolbarReserve - GlassMetrics.barInset, alignment: .trailing)
+    }
+
+    private func macToolbarRow(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String, hasTranscript: Bool,
+                               titles: Bool) -> some View {
+        let share = shareExport(copy, hasTranscript: hasTranscript)
+        let shown = inspectorShown(copy, state)
+        return HStack(spacing: 8) {
+            GlassToolbarGroup {
+                if let share, !state.turns.isEmpty {
+                    ShareLink(item: share, preview: SharePreview(share.fileName)) {
+                        GlassToolbarLabel(titles ? "Share" : nil, systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Share transcript")
+                    .accessibilityLabel("Share transcript")
+                    .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+                }
+                if hasTranscript, !state.turns.isEmpty {
+                    copyControl(copy, share: share, titles: titles)
+                }
+                moreMenu(copy, state, sender: sender, hasTranscript: hasTranscript)
+            }
+            GlassToolbarGroup {
+                GlassToolbarButton(systemImage: "sidebar.right", isOn: shown,
+                                   help: shown ? "Hide Inspector" : "Show Inspector", id: AX.Inspector.toggle) {
+                    inspector.wrappedValue.isOpen = !shown
+                }
+                .disabled(!(shown || inspectorFits))
+                .accessibilityValue(shown ? "On" : "Off")
+            }
+        }
+    }
+
+    /// Summary (both summaries, `SharedSummarySection`) and, where chat is offered for this copy, Chat. No Info: a
+    /// shared copy has no people to name, tags, space or sections of the reader's own.
+    private func macInspector(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String,
+                              citations: ChatCitationContext) -> some View {
+        let tabs: [TranscriptInspectorTab] = offersChat(copy, state) ? [.summary, .chat] : [.summary]
+        return TranscriptInspectorView(
+            tab: Binding(get: { inspector.wrappedValue.tab }, set: { inspector.wrappedValue.tab = $0 }),
+            tabs: tabs,
+            summary: { SharedSummarySection(copy: copy, senderName: sender, onChat: nil) },
+            info: { EmptyView() },
+            chat: {
+                if let chat {
+                    ChatPanel(chat: chat, onOpenSettings: openSummariesSettings,
+                              answerText: citations.answerText, onPlayAt: citations.playAt,
+                              focusRequest: chatFocusRequest, showsHeader: false)
+                }
+            })
+    }
+    #endif
 
     #if os(iOS)
     /// The iPhone bar's title: the copy's title over "From Sam · Wed 18 Nov · 2:29 pm" (`sharing-ui.md`'s header line;
@@ -419,8 +523,10 @@ struct SharedTranscriptView: View {
 
     #if os(macOS)
     private static let sharesInCopyMenu = false
+    private static let glassToolbar = true
     #else
     private static let sharesInCopyMenu = true
+    private static let glassToolbar = false
     #endif
 
     // MARK: Turns and playback
@@ -643,7 +749,7 @@ struct SharedTranscriptView: View {
             .accessibilityElement()
             .accessibilityLabel("Chat state")
             .accessibilityValue((chat != nil ? "chat" : "noChat") + " "
-                                + (showsChat || macChatPresented?.wrappedValue == true ? "open" : "closed"))
+                                + (showsChat || inspector.wrappedValue.showsChat ? "open" : "closed"))
             .accessibilityIdentifier(AX.SharedTranscript.chatProbe)
     }
 
@@ -661,12 +767,12 @@ struct SharedTranscriptView: View {
 
     private func openChat(_ copy: SharedCopy, _ state: TranscriptViewState) {
         ensureChat(copy, state)
-        if let macChatPresented { macChatPresented.wrappedValue = true } else { showsChat = true }
-    }
-
-    private func toggleChat(_ copy: SharedCopy, _ state: TranscriptViewState) {
-        guard let macChatPresented else { openChat(copy, state); return }
-        if macChatPresented.wrappedValue { macChatPresented.wrappedValue = false } else { openChat(copy, state) }
+        #if os(macOS)
+        // The inspector opens at its Chat tab (the same state as `MacSelection.chatOpen` and ⌘J).
+        inspector.wrappedValue.setShowsChat(true)
+        #else
+        showsChat = true
+        #endif
     }
 
     /// The iPhone's chat button under the summaries, only while chat can run for this copy.

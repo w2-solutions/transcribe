@@ -3,6 +3,10 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
+/// Where the recording screen is drawn: its own window (the iPhone's cover, the Mac's Recording window) or the Mac
+/// main window's detail pane (`MacRecordingPane`, `recording-in-place.md`).
+enum RecordingPlacement { case window, pane }
+
 /// The recording screen: a `fullScreenCover` on iPhone, its own Recording window on the Mac. Dark always (redesign of
 /// 2026-12-16, `transcript-redesign.md` "Recording"; boards R-iPhone-Recording and R-Mac-Recording), in both the old
 /// root and the new: an ink ground, a centre capsule with the red dot and the elapsed time, the chips (language, space,
@@ -10,7 +14,30 @@ import TranscribeKit
 /// Minimise (Hide on the Mac) dismisses it while the recording carries on (the new home's Now card, or the old
 /// Library's live strip, then shows it); the key stops and saves it and shows its transcript. ⋯ offers Tags…,
 /// Language, on the Mac Recording Source (disabled: it is set before recording), and Discard.
+///
+/// Glass build of 2026-12-19 (`recording-in-place.md`; boards M-Recording, M-PopOut, P-Recording): the same screen is
+/// also the Mac main window's detail pane (`placement: .pane`, hosted by `MacRecordingPane`), where Pop Out takes
+/// minimise's place and Chat (⌘J) opens the chat over the live text; the Mac's window adds Show in Transcribe. All
+/// three controls are named under them on both platforms ("Pause" / "Resume", "Stop", "Mark" / "3 marks"). In the
+/// pane the view never dismisses anything (a dismiss there would close the main window): the pane goes when the
+/// recorder is idle, and a finished recording is handed to `recordingFinished`.
 struct RecordingView: View {
+    /// `.pane`: Pop Out replaces minimise and Chat is offered; `.window` on the Mac adds Show in Transcribe.
+    let placement: RecordingPlacement
+    /// The pane's Pop Out (moves the recording to the small window).
+    let onPopOut: (() -> Void)?
+    /// The pane's Chat (⌘J): opens or closes the chat over the live text.
+    let onChat: (() -> Void)?
+    let chatIsOpen: Bool
+
+    init(placement: RecordingPlacement = .window, onPopOut: (() -> Void)? = nil, onChat: (() -> Void)? = nil,
+         chatIsOpen: Bool = false) {
+        self.placement = placement
+        self.onPopOut = onPopOut
+        self.onChat = onChat
+        self.chatIsOpen = chatIsOpen
+    }
+
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
@@ -23,10 +50,15 @@ struct RecordingView: View {
     /// Both mode on the Mac: the Mac's sound plays through its built-in speakers (checked every few seconds).
     @State private var playsThroughSpeakers = false
     @Environment(\.openURL) private var openURL
+    /// Where a finished recording goes from the pane (set by `MacRecordingPane`). Nil: the router's `showTranscript`.
+    @Environment(\.recordingFinished) private var recordingFinished
+    /// The Mac window's "Show in Transcribe" (set by `MacRecordingWindow`). Nil: not offered.
+    @Environment(\.recordingShowInApp) private var showInApp
 
     private var recorder: RecorderController { env.recorder }
     private var isPaused: Bool { if case .paused = recorder.state { true } else { false } }
     /// The recorder stops and saves on its own after a system end; this screen only shows the alert.
+    /// In the pane the main window's own alert shows it (`MacRootView`), since the pane goes with the recording.
     private var systemStop: RecorderController.SystemStop? { recorder.systemStop }
 
     var body: some View {
@@ -49,10 +81,11 @@ struct RecordingView: View {
                 // previous recording's finished stop must not leave Stop disabled.
                 if active { isStopping = false; stopError = nil }
                 // Ended elsewhere (discarded, or a failed start): nothing left to show. A system end shows its alert.
-                if !active, !isStopping, recorder.systemEndReason == nil { dismiss() }
+                if !active, !isStopping, recorder.systemEndReason == nil { close() }
             }
             .alert(systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",
-                   isPresented: Binding(get: { systemStop != nil }, set: { if !$0 { recorder.acknowledgeSystemStop() } }),
+                   isPresented: Binding(get: { systemStop != nil && placement == .window },
+                                    set: { if !$0 { recorder.acknowledgeSystemStop() } }),
                    presenting: systemStop) { stop in
                 Button("OK") {
                     recorder.acknowledgeSystemStop()
@@ -111,7 +144,13 @@ struct RecordingView: View {
                 .accessibilityIdentifier(AX.Recording.note)
             controls
                 .padding(.top, RecordingLayout.controlsTop)
-                .padding(.bottom, RecordingLayout.controlsBottom)
+                .padding(.bottom, showsShowInApp ? 8 : RecordingLayout.controlsBottom)
+            if showsShowInApp, let showInApp {
+                DarkPillButton(title: RecordingPlacementCopy.showInApp, systemImage: "macwindow",
+                               help: RecordingPlacementCopy.showInAppHelp) { showInApp() }
+                    .padding(.bottom, RecordingLayout.controlsBottom)
+                    .accessibilityIdentifier(AX.RecordingPane.showInApp)
+            }
         }
         .padding(.top, RecordingLayout.topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -136,18 +175,46 @@ struct RecordingView: View {
 
     // MARK: Top row
 
-    private var topRow: some View {
-        HStack(spacing: 0) {
-            DarkRoundButton(systemImage: "chevron.down", diameter: RecordingLayout.topButton,
-                            symbolSize: RecordingLayout.topSymbol,
-                            label: title("Minimise recording", mac: "Hide recording window")) { dismiss() }
-                .accessibilityIdentifier(AX.Recording.minimiseButton)
-            Spacer(minLength: 8)
-            RecordingStatusCapsule()
-            Spacer(minLength: 8)
-            RecordingMoreMenu(isStopping: isStopping, showsTags: $showsTags, isConfirmingDiscard: $isConfirmingDiscard)
+    /// The window: minimise (Hide on the Mac), the status capsule centred, ⋯. The pane (board M-Recording): Pop Out,
+    /// Chat and the status capsule from the leading edge, ⋯ at the trailing edge.
+    @ViewBuilder private var topRow: some View {
+        switch placement {
+        case .window:
+            HStack(spacing: 0) {
+                DarkRoundButton(systemImage: "chevron.down", diameter: RecordingLayout.topButton,
+                                symbolSize: RecordingLayout.topSymbol,
+                                label: title("Minimise recording", mac: "Hide recording window")) { close() }
+                    .accessibilityIdentifier(AX.Recording.minimiseButton)
+                Spacer(minLength: 8)
+                RecordingStatusCapsule()
+                Spacer(minLength: 8)
+                RecordingMoreMenu(isStopping: isStopping, showsTags: $showsTags, isConfirmingDiscard: $isConfirmingDiscard)
+            }
+        case .pane:
+            HStack(spacing: 8) {
+                if let onPopOut {
+                    DarkPillButton(title: RecordingPlacementCopy.popOut, systemImage: "pip.exit",
+                                   help: RecordingPlacementCopy.popOutHelp, action: onPopOut)
+                        .accessibilityIdentifier(AX.RecordingPane.popOut)
+                }
+                if let onChat {
+                    DarkPillButton(title: LiveChatCopy.button, systemImage: "bubble.left", isOn: chatIsOpen,
+                                   keys: LiveChatCopy.buttonKey,
+                                   help: chatIsOpen ? RecordingPlacementCopy.hideChatHelp
+                                                    : RecordingPlacementCopy.showChatHelp,
+                                   action: onChat)
+                        .accessibilityValue(chatIsOpen ? "open" : "closed")
+                        .accessibilityIdentifier(AX.RecordingPane.chat)
+                }
+                RecordingStatusCapsule()
+                Spacer(minLength: 8)
+                RecordingMoreMenu(isStopping: isStopping, showsTags: $showsTags, isConfirmingDiscard: $isConfirmingDiscard)
+            }
         }
     }
+
+    /// "Show in Transcribe" under the controls: the Mac's Recording window only, and only where its host offers it.
+    private var showsShowInApp: Bool { placement == .window && showInApp != nil }
 
     // MARK: Source, meters and notes (Mac)
 
@@ -211,11 +278,11 @@ struct RecordingView: View {
 
     // MARK: Controls
 
-    /// Pause, the record key (stop) and Mark. The iPhone names Pause and Mark under them ("Pause" / "Resume", "Mark" /
-    /// "3 marks"); the Mac shows the three without labels.
+    /// Pause, the record key (stop) and Mark, each named under it on both platforms (glass build of 2026-12-19):
+    /// "Pause" / "Resume", "Stop" (the Mac adds its key, ⌘.), "Mark" / "3 marks".
     private var controls: some View {
         HStack(alignment: .top, spacing: RecordingLayout.controlsSpacing) {
-            captioned(RecordingScreen.pauseCaption(isPaused: isPaused), id: nil) {
+            captioned(RecordingScreen.pauseCaption(isPaused: isPaused), id: nil, isKey: false) {
                 DarkRoundButton(systemImage: isPaused ? "play.fill" : "pause.fill", diameter: RecordingLayout.sideButton,
                                 symbolSize: RecordingLayout.sideSymbol,
                                 label: isPaused ? "Resume recording" : "Pause recording") {
@@ -224,12 +291,14 @@ struct RecordingView: View {
                 .disabled(recorder.state == .starting || isStopping)
                 .accessibilityIdentifier(AX.Recording.pauseButton)
             }
-            RecordKey(mode: keyMode, size: keySize, levels: recorder, label: keyLabel,
-                      levelsAccessibilityID: levelsAccessibilityID,
-                      buttonAccessibilityID: AX.Recording.stopButton) { stop() }
-                .disabled(isStopping || recorder.systemEndReason != nil)
+            captioned(RecordingScreen.stopCaption, id: nil, isKey: true) {
+                RecordKey(mode: keyMode, size: keySize, levels: recorder, label: keyLabel,
+                          levelsAccessibilityID: levelsAccessibilityID,
+                          buttonAccessibilityID: AX.Recording.stopButton) { stop() }
+                    .disabled(isStopping || recorder.systemEndReason != nil)
+            }
             captioned(RecordingScreen.markCaption(recorder.marks.count),
-                      id: recorder.marks.isEmpty ? nil : AX.Recording.markCount) {
+                      id: recorder.marks.isEmpty ? nil : AX.Recording.markCount, isKey: false) {
                 DarkRoundButton(systemImage: "bookmark", diameter: RecordingLayout.sideButton,
                                 symbolSize: RecordingLayout.sideSymbol, label: "Mark this moment") {
                     Task { await recorder.markMoment() }
@@ -238,31 +307,32 @@ struct RecordingView: View {
                 .accessibilityIdentifier(AX.Recording.markButton)
             }
         }
-        // The side buttons line up with the key's centre.
-        .frame(height: keyHit, alignment: .center)
     }
 
-    /// A side button with its caption under it (iPhone). The caption is read by VoiceOver only when it says more than
-    /// the button (the mark count): `id` is then its test id.
-    @ViewBuilder
-    private func captioned<Button: View>(_ caption: String, id: String?, @ViewBuilder button: () -> Button) -> some View {
-        #if os(macOS)
-        button()
-        #else
+    /// A control with its caption under it. The caption is read by VoiceOver only when it says more than the control
+    /// (the mark count): `id` is then its test id. A side button is centred on the key (not the button and its
+    /// caption). The key's caption is ink-white and, on the Mac, followed by its key.
+    private func captioned<Control: View>(_ caption: String, id: String?, isKey: Bool,
+                                          @ViewBuilder control: () -> Control) -> some View {
         VStack(spacing: 4) {
-            button()
-            Text(caption)
-                .recordingFont(12, mac: 11, relativeTo: .caption)
-                .foregroundStyle(RecordingDarkPalette.secondaryText)
-                .lineLimit(1)
-                .fixedSize()
-                .accessibilityHidden(id == nil)
-                .modifier(OptionalID(id: id))
+            control()
+            HStack(spacing: 5) {
+                Text(caption)
+                    .recordingFont(12, mac: 11, weight: isKey ? .semibold : .regular, relativeTo: .caption)
+                    .foregroundStyle(isKey ? RecordingDarkPalette.text : RecordingDarkPalette.secondaryText)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityHidden(id == nil)
+                    .modifier(OptionalID(id: id))
+                #if os(macOS)
+                if isKey {
+                    KeyCap(RecordingPlacementCopy.stopKey, onDark: true)
+                        .accessibilityHidden(true)
+                }
+                #endif
+            }
         }
-        // Centre the button (not the button and its caption) on the key.
-        .padding(.top, (keyHit - RecordingLayout.sideButton) / 2)
-        .frame(height: keyHit, alignment: .top)
-        #endif
+        .padding(.top, isKey ? 0 : (keyHit - RecordingLayout.sideButton) / 2)
     }
 
     private var keySize: RecordKey.Size {
@@ -326,7 +396,7 @@ struct RecordingView: View {
                 if recorder.isActive {
                     stopError = "The recording is still running. \(error.localizedDescription)"
                 } else {
-                    dismiss()
+                    close()
                 }
             }
         }
@@ -337,13 +407,44 @@ struct RecordingView: View {
         Task { await recorder.discard() }
     }
 
-    /// Dismisses the cover and shows the transcript (or just the Library if nothing was saved).
+    /// Dismisses the cover and shows the transcript (or just the Library if nothing was saved). In the pane the host
+    /// shows it (`recordingFinished`), and nothing is dismissed.
     private func finish(with id: UUID?) {
+        close()
+        if placement == .pane, let recordingFinished {
+            recordingFinished(id)
+        } else if let id {
+            router.showTranscript(id, replacingPath: true)
+        }
+    }
+
+    /// Closes the recording screen: the iPhone's cover, the Mac's Recording window. Never in the pane, where a
+    /// dismiss would close the main window; the pane goes by itself when the recorder is idle.
+    private func close() {
+        guard placement == .window else { return }
         dismiss()
-        if let id { router.showTranscript(id, replacingPath: true) }
     }
 
     private func title(_ phone: String, mac: String) -> String { CopyControl.title(phone, mac: mac) }
+}
+
+extension EnvironmentValues {
+    /// The pane's host takes a finished recording (its id, or nil when nothing was saved) and shows its transcript.
+    @Entry var recordingFinished: (@MainActor (UUID?) -> Void)? = nil
+    /// The Mac Recording window's host moves the recording into the main window ("Show in Transcribe").
+    @Entry var recordingShowInApp: (@MainActor () -> Void)? = nil
+}
+
+/// The words of record in place (Mac; glass build of 2026-12-19).
+enum RecordingPlacementCopy {
+    static let popOut = "Pop Out"
+    static let popOutHelp = "Move the recording to its own small window"
+    static let showInApp = "Show in Transcribe"
+    static let showInAppHelp = "Show the recording in the main window"
+    static let showChatHelp = "Chat about what has been said so far (⌘J)"
+    static let hideChatHelp = "Hide chat (⌘J)"
+    /// Stop Recording's key in the Record menu.
+    static let stopKey = "⌘."
 }
 
 /// Sets an accessibility identifier only when there is one.

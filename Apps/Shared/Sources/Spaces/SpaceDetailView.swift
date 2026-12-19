@@ -71,7 +71,12 @@ struct SpaceDetailView: View {
             if let space {
                 page(name: space.name)
             } else {
+                // The page's own background (`SpacesPage`): the wash on the iPhone, the ground in the Mac's sheet.
+                #if os(iOS)
+                Color.clear.glassWash()
+                #else
                 Color.clear.screenBackground()
+                #endif
             }
         }
         .onAppear {

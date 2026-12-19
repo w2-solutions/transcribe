@@ -31,6 +31,8 @@ paths:
 
 # People, a person, naming a speaker (redesign of 2026-12-16)
 
+The glass build of 2026-12-19 changed parts of this (the iPhone's Home header, first run and rows, the Now card's glass shell, People's headings and filter, the person page's tiles and Advanced, the Mac's inline naming): `iphone-glass.md`, which wins where it disagrees.
+
 People replaces Voices: one tab (iPhone) or header section (Mac) for the voices the user has named, the voices still unnamed, the people they share with and the people who share with them. Decided 2026-12-16 (Liam: "go with your recommendations"; the lead's `contracts.md`, decisions 4, 5 and 9; Discard Voice drawn on 2026-12-15). Boards: P-iPhone-People, P-iPhone-Person, P-Mac-People, T-iPhone-Name. Status: specified 2026-12-16; the logic built on 2026-12-16 (tranche 1.6, branch `rd/t1-voices`: see "As built (tranche 1.6)"); the screens in tranches 2.4, 2.5 and 2.13; since the swap of 2026-12-16 People is the only place for voices ("At the swap"; status in `redesign-status.md`). Matching, sound groups and what each naming teaches are unchanged (`voice-matching.md` and CLAUDE.md "Speech stack"); spaces are `spaces.md`; contacts on a person are release 2 (`contact-sharing.md`).
 
 ## Decisions

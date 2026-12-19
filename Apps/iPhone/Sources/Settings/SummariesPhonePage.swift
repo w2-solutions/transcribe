@@ -3,10 +3,12 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Summaries on the iPhone (board S-iPhone-Summaries; since 2026-12-18 apart from the models,
-/// `model-providers-ui.md` "Models and Summaries"). Top to bottom: "Summarise recordings automatically", "Suggest tags"
-/// and "Suggest a space" with their note (`auto-tags.md`); one card with "Uses" (the first ready model, opening Models)
-/// and "Summary instructions" (Default or Custom, opening its page); the footnote cut after its first sentence, with
+/// Settings → Summaries & Models on the iPhone (board P-Set-Summaries, glass build of 2026-12-19;
+/// `model-providers-ui.md` "Glass build"). Top to bottom: "Summarise recordings automatically", "Suggest tags" and
+/// "Suggest a space" with their note (`auto-tags.md`); "Made by" (with "All your devices"): the model list's rows,
+/// read-only (rank, model, where and state), then the "Models" row, which opens the Models page (order, Add Model,
+/// the Claude API key, waiting) and still names the first ready model as its value (`AX.Summaries.uses`); one card
+/// with "Summary instructions" (Default or Custom, opening its page); the footnote cut after its first sentence, with
 /// More. Turning the switch off never deletes a summary; the switch is disabled on an iPhone that cannot run Apple's
 /// model.
 struct SummariesPhonePage: View {
@@ -39,14 +41,31 @@ struct SummariesPhonePage: View {
                         .accessibilityIdentifier(AX.Summaries.suggestSpace)
                 }
                 SettingsListFootnote(SummaryCopy.suggestTagsNote, id: AX.Summaries.suggestTagsNote)
+                SectionHeading(Self.madeByHeading,
+                               trailing: SettingsPagesModel.modelsScope(syncOn: ranking.listsOtherDevices,
+                                                                        platform: .current),
+                               style: .list)
+                    .padding(.top, 10)
                 ListCard {
+                    ForEach(model.rows) { row in
+                        madeByRow(row)
+                    }
                     Button {
                         router.path.append(.settingsPage(.models))
                     } label: {
-                        SettingsListRow(SummaryCopy.summariesUses, value: model.firstReady, accessory: .chevron)
+                        SettingsListRow(SummaryCopy.modelsRow, subtitle: Self.modelsRowDetail,
+                                        value: model.rows.isEmpty ? model.firstReady : nil, accessory: .chevron,
+                                        titleColour: DS.Colour.accentText)
+                            .accessibilityValue(model.firstReady)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(AX.Summaries.uses)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(AX.PhoneSettings.madeBy)
+                // The order is changed on Models, so this note never says "Drag".
+                ListFootnote(SummaryCopy().listNote(reorderable: false))
+                ListCard {
                     Button {
                         router.path.append(.settingsPage(.summaryInstructions))
                     } label: {
@@ -56,6 +75,7 @@ struct SummariesPhonePage: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(AX.Summaries.instructionsRow)
                 }
+                .padding(.top, 10)
                 SettingsListFootnote(SettingsPagesModel.summariesFootnote(footnote(model, ineligible: ineligible)),
                                      id: AX.Summaries.footnote)
             }
@@ -71,6 +91,29 @@ struct SummariesPhonePage: View {
         .navigationTitle(SummaryCopy.settingsTitle)
         .inlineNavigationTitle()
         .screenBackground()
+    }
+
+    static let madeByHeading = "Made by"
+    /// Under the Models row: what its page holds.
+    static let modelsRowDetail = "Order, Add Model, Claude API key, waiting"
+
+    /// One model of the list, read-only: its rank in a small disc, the model, and where it is and its state under
+    /// it. One VoiceOver element: "1. Apple’s on-device model", value the line under it.
+    private func madeByRow(_ row: ModelListPresentation.Row) -> some View {
+        HStack(spacing: SettingsListMetrics.spacing) {
+            Text("\(row.rank)")
+                .scaledFont(size: 13, weight: .semibold, relativeTo: .footnote)
+                .monospacedDigit()
+                .foregroundStyle(row.index == 0 ? DS.Colour.accentText : DS.Colour.secondary)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(row.index == 0 ? DS.Colour.accentFill : DS.Colour.neutralFill))
+                .accessibilityHidden(true)
+            SettingsListRow(row.model, subtitle: row.subtitle)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(row.rank). \(row.model)")
+        .accessibilityValue(row.subtitle)
+        .accessibilityIdentifier(AX.PhoneSettings.madeByRow(row.index))
     }
 
     private func instructionsValue(_ ranking: ModelRanking) -> String {

@@ -164,7 +164,7 @@ struct ManageSpacesView: View {
                     .lineLimit(1)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .glassEffect(.regular, in: .capsule)
+                    .glassCapsule()
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(SpacesCopy.dragToReorder(row.name))

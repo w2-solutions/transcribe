@@ -3,50 +3,42 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-// The old main window's record controls (`MacRecordDock`, `MacRecordControl`, `MacRecordCapsule`,
-// `MacHomeRecordDock`, `MacRecordMenuContent`) went with the old root at the swap (2026-12-16); the home draws its own
-// record key and menu (`MacTimelineColumn`).
+// The record control's shared pieces (glass build of 2026-12-19): the Record capsule itself is `MacTopBar`'s
+// (`RecordCapsule`); the old sidebar capsule (`MacHomeRecordControl`) and the live strip with its stop button
+// (`MacLiveStripDock`) are gone: while recording the capsule reads "Stop · 12:04" and the sidebar's Now area has the
+// recording line.
 
-/// While recording, in the record key's place (D6): the live strip (bars, elapsed time, a chevron; a click brings the
-/// Recording window to the front) and a stop button beside it, in one glass container.
-struct MacLiveStripDock: View {
+/// The Record capsule's menu (board M-RecordMenu; `RecordMenuModel`): under "Record From" one verb per source, the
+/// current one ticked, each starting a recording from that source and making it this Mac's source (as File → Record
+/// From); then Import Audio… and Always-On Listening…. With no Mac audio on this engine there are no verbs. The
+/// first-launch pane's source menu shows the same items.
+struct MacRecordMenuItems: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(Router.self) private var router
+    @Environment(MacSelection.self) private var selection
     @Environment(MacRecordingStarter.self) private var starter
-    @Environment(MacWindowOpener.self) private var opener
-    @State private var stopHovered = false
 
     var body: some View {
-        let recorder = env.recorder
-        let isPaused: Bool = if case .paused = recorder.state { true } else { false }
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                LiveStrip(size: .dock, isPaused: isPaused,
-                          elapsed: DisplayFormat.duration(recorder.elapsed),
-                          spokenElapsed: DisplayFormat.spokenDuration(recorder.elapsed),
-                          levels: recorder,
-                          onShow: {
-                              router.presentRecording()
-                              opener.open("recording")
-                          },
-                          onStop: nil)
-                    .help("Show the recording")
-                    .accessibilityIdentifier(AX.Mac.toolbarRecordingPill)
-                Button { Task { await starter.stop() } } label: {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(DS.Colour.record)
-                        .frame(width: 16, height: 16)
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(DS.Colour.neutralFill.opacity(stopHovered ? 1 : 0.6)))
-                        .contentShape(Circle())
+        let model = RecordMenuModel.make(current: env.settings.recordingSource,
+                                         macAudioAvailable: env.macAudioAvailable,
+                                         busy: env.recorder.isActive || starter.isStarting)
+        if !model.verbs.isEmpty {
+            Section(RecordMenuModel.heading) {
+                ForEach(model.verbs) { verb in
+                    Toggle(isOn: Binding(get: { verb.isCurrent },
+                                         // Any choice records, the current (ticked) source too: a toggle's set gets
+                                         // false for the ticked one, which recorded nothing (G4).
+                                         set: { _ in starter.record(from: verb.source, origin: .recordControl) })) {
+                        Text(verb.title)
+                    }
+                    .accessibilityIdentifier(AX.Mac.toolbarRecordSource(verb.id))
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .onHover { stopHovered = $0 }
-                .help("Stop Recording (⌘.)")
-                .accessibilityLabel("Stop recording")
-                .accessibilityIdentifier(AX.Mac.toolbarStop)
             }
+            .disabled(!model.isEnabled)
+            Divider()
+        }
+        Button("Import Audio…") { selection.importRequested = true }
+        if AlwaysOnMenuItem.isOffered(env) {
+            Button(AlwaysOnMenuItem.title) { AlwaysOnMenuItem.choose(env: env, selection: selection) }
         }
     }
 }

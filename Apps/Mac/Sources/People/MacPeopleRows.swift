@@ -16,32 +16,66 @@ enum MacPeopleMetrics {
     static let pillHeight: CGFloat = 26
 }
 
-/// A small pill button: "Name" (accent text on a 10 % accent fill) or "Discard" (red text on the neutral fill), 26 high.
+/// A small pill button, 26 high: "Name" (accent text on a 10 % accent fill), "Discard" (red text on the neutral
+/// fill), "No" (ink on the neutral fill) or "Yes" (the row's one primary action: white on the accent).
 struct MacPeoplePill: View {
-    enum Tone { case accent, destructive }
+    enum Tone { case accent, destructive, neutral, primary }
     let title: String
     let tone: Tone
     let action: () -> Void
+
+    private var textColour: Color {
+        switch tone {
+        case .accent: DS.Colour.accentText
+        case .destructive: DS.Colour.destructive
+        case .neutral: DS.Colour.ink
+        case .primary: DS.Colour.onAccent
+        }
+    }
+
+    private var fillColour: Color {
+        switch tone {
+        case .accent: DS.Colour.accentFill
+        case .destructive, .neutral: DS.Colour.neutralFill
+        case .primary: DS.Colour.accent
+        }
+    }
 
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(tone == .accent ? DS.Colour.accentText : DS.Colour.destructive)
+                .foregroundStyle(textColour)
+                .lineLimit(1)
                 .padding(.horizontal, 11)
                 .frame(height: MacPeopleMetrics.pillHeight)
-                .background(Capsule(style: .continuous)
-                    .fill(tone == .accent ? DS.Colour.accentFill : DS.Colour.neutralFill))
+                .background(Capsule(style: .continuous).fill(fillColour))
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
+        .fixedSize()
     }
 }
 
-/// An unnamed or suggested voice: the dashed "?" disc in its colour, "Priya?" or "Speaker 3", "Today · 27 min
-/// recording", and "Name"; "Discard" while the pointer is over the row or the row is selected (and always in the
-/// context menu). Clicking the row selects it; the pills act at once.
+/// An unnamed or suggested voice (glass build of 2026-12-19, board M-People; `iphone-glass.md` "Mac People"): a play
+/// button for a clip of the voice, its dashed chip in its colour ("Priya?" or "Speaker 3"), and under them "Today ·
+/// 27 min recording".
+///
+/// - A suggested voice that is not selected shows "No" and "Yes" (the row ask's answers).
+/// - The selected row shows an inline field, "Name this person": Return saves the name and labels every turn. Its
+///   pill then reads "More…" and still opens the Name sheet (the id stays `people.unnamed.row.<i>.name`).
+/// - "Discard" shows while the pointer is over the row or the row is selected (and always in the context menu).
+///
+/// Clicking the row selects it; the pills act at once. The field is never focused by itself, so the list keeps its
+/// keys (↑/↓, Return, ⌫) until the user clicks into it; Esc gives the keys back.
 struct MacUnnamedRow: View {
+    /// The voice's clip, as the row's play button needs it.
+    struct Clip {
+        var canPlay = false
+        var isPlaying = false
+        var toggle: () -> Void = {}
+    }
+
     let voice: PeopleListModel.UnnamedVoice
     let subtitle: String
     let index: Int
@@ -50,31 +84,75 @@ struct MacUnnamedRow: View {
     let onName: () -> Void
     let onDiscard: () -> Void
     let onOpenRecording: () -> Void
+    let clip: Clip
+    let draft: Binding<String>
+    let onSubmitName: () -> Void
+    /// "No" and "Yes" on a suggested voice; nil shows neither.
+    let onAnswer: ((RowAsk.Answer) -> Void)?
 
     @State private var isHovering = false
+    @FocusState private var fieldFocused: Bool
+
+    init(voice: PeopleListModel.UnnamedVoice, subtitle: String, index: Int, isSelected: Bool,
+         onSelect: @escaping () -> Void, onName: @escaping () -> Void, onDiscard: @escaping () -> Void,
+         onOpenRecording: @escaping () -> Void, clip: Clip = Clip(), draft: Binding<String> = .constant(""),
+         onSubmitName: @escaping () -> Void = {}, onAnswer: ((RowAsk.Answer) -> Void)? = nil) {
+        self.voice = voice
+        self.subtitle = subtitle
+        self.index = index
+        self.isSelected = isSelected
+        self.onSelect = onSelect
+        self.onName = onName
+        self.onDiscard = onDiscard
+        self.onOpenRecording = onOpenRecording
+        self.clip = clip
+        self.draft = draft
+        self.onSubmitName = onSubmitName
+        self.onAnswer = onAnswer
+    }
+
+    private var suggestedName: String? {
+        guard let name = voice.suggestedName, !name.isEmpty else { return nil }
+        return name
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            PersonDisc(initial: nil, slot: voice.slot, diameter: MacPeopleMetrics.disc)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(voice.title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(DS.Colour.ink)
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                playButton
+                SpeakerChip(name: suggestedName ?? MacPeopleModel.keptName(voice), slot: voice.slot,
+                            style: suggestedName == nil ? .unnamed : .suggested, size: .compact)
+                if isSelected {
+                    nameField
+                } else {
+                    Spacer(minLength: 4)
+                    if suggestedName != nil, let onAnswer {
+                        MacPeoplePill(title: "No", tone: .neutral) { onAnswer(.no) }
+                            .accessibilityLabel("No, not \(suggestedName ?? "")")
+                            .accessibilityIdentifier(AX.People.unnamedRowNo(index))
+                        MacPeoplePill(title: "Yes", tone: .primary) { onAnswer(.yes) }
+                            .accessibilityLabel("Yes, this is \(suggestedName ?? "")")
+                            .accessibilityIdentifier(AX.People.unnamedRowYes(index))
+                    }
+                }
+                MacPeoplePill(title: isSelected ? "More…" : "Name", tone: .accent, action: onName)
+                    .accessibilityLabel("Name \(voice.title)")
+                    .accessibilityIdentifier(AX.People.unnamedRowName(index))
+            }
+            HStack(alignment: .center, spacing: 8) {
                 Text(subtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(DS.Colour.secondary)
                     .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isHovering || isSelected {
+                    MacPeoplePill(title: "Discard", tone: .destructive, action: onDiscard)
+                        .accessibilityLabel("Discard this voice")
+                        .accessibilityIdentifier(AX.People.unnamedRowDiscard(index))
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if isHovering || isSelected {
-                MacPeoplePill(title: "Discard", tone: .destructive, action: onDiscard)
-                    .accessibilityLabel("Discard this voice")
-                    .accessibilityIdentifier(AX.People.unnamedRowDiscard(index))
-            }
-            MacPeoplePill(title: "Name", tone: .accent, action: onName)
-                .accessibilityLabel("Name \(voice.title)")
-                .accessibilityIdentifier(AX.People.unnamedRowName(index))
+            .padding(.leading, 34)
+            .frame(minHeight: MacPeopleMetrics.pillHeight)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -98,10 +176,51 @@ struct MacUnnamedRow: View {
         .accessibilityAction(named: "Discard Voice", onDiscard)
         .accessibilityIdentifier(AX.People.unnamedRow(index))
     }
+
+    private var playButton: some View {
+        Button(action: clip.toggle) {
+            Image(systemName: clip.isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(clip.canPlay ? DS.Colour.accentText : DS.Colour.tertiary)
+                .frame(width: 26, height: 26)
+                .background { Circle().fill(DS.Colour.surface) }
+                .overlay { Circle().strokeBorder(DS.Colour.divider, lineWidth: 1) }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!clip.canPlay)
+        .accessibilityLabel(clip.isPlaying ? "Pause this voice" : "Play this voice")
+        .accessibilityIdentifier(AX.People.unnamedRowPlay(index))
+    }
+
+    private var nameField: some View {
+        TextField("Name this person", text: draft)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .foregroundStyle(DS.Colour.ink)
+            .autocorrectionDisabled()
+            .focused($fieldFocused)
+            .onSubmit(onSubmitName)
+            .onExitCommand { fieldFocused = false }
+            .padding(.horizontal, 8)
+            .frame(height: MacPeopleMetrics.pillHeight)
+            .frame(maxWidth: .infinity)
+            .background {
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(DS.Colour.surface)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(fieldFocused ? DS.Colour.accent : DS.Colour.divider,
+                                  lineWidth: fieldFocused ? 1.5 : 1)
+            }
+            .accessibilityLabel("Name this person")
+            .accessibilityIdentifier(AX.People.unnamedRowField(index))
+    }
 }
 
 /// A saved voice: the filled disc in their colour, the name ("You" after the user's own), the subtitle (amber when
-/// the voice needs a new sample here), a shared-with glyph when the user shares with them, and the voice's bars.
+/// the voice needs a new sample here) and a shared-with glyph when the user shares with them. (The bars at the right
+/// went with the glass build: board M-People has none.)
 struct MacVoiceRow: View {
     let person: PeopleListModel.Person
     let index: Int
@@ -111,7 +230,6 @@ struct MacVoiceRow: View {
     let onSelect: () -> Void
 
     var body: some View {
-        let colour = SpeakerPalette.colour(slot: person.slot)
         let subtitle = person.subtitle(platform: .mac)
         Button(action: onSelect) {
             HStack(spacing: 10) {
@@ -124,7 +242,7 @@ struct MacVoiceRow: View {
                             .lineLimit(1)
                         if person.isMe { StatusPill("You", compact: true) }
                         if isSharedWith {
-                            Image(systemName: "person.2")
+                            Image(systemName: "square.and.arrow.up")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(DS.Colour.secondary)
                                 .help("You share with \(person.name)")
@@ -136,7 +254,6 @@ struct MacVoiceRow: View {
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                MiniBars(peaks: VoicesListModel.fallbackBars, color: colour.text, barWidth: 2, spacing: 2, maxHeight: 18)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)

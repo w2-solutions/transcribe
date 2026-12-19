@@ -4,10 +4,14 @@ import TranscribeDesign
 import TranscribeKit
 import TranscribeMCPHost
 
-/// The Mac Settings window with a sidebar instead of tabs (redesign of 2026-12-16; boards S-Mac-*;
-/// `settings-redesign.md` "Mac"): Overview, then "Your data", "Recording" and "App" (`SettingsPanes.groups`), each row
-/// with its state's short form at the right (`SettingsPanes.suffix`), and the chosen pane beside them.
+/// The Mac Settings window (boards S-Mac-*; glass build of 2026-12-19, `settings-glass.md`; the sidebar window of
+/// 2026-12-16 before it, `settings-redesign.md` "Mac"): a glass sidebar with "Search Settings" and 11 panes grouped by
+/// job (Overview, then "Record", "Dictate", "After recording", "Your data" and "App": `SettingsPanes.groups`), each
+/// row with its state's short form at the right (`SettingsPanes.suffix(for:rows:input:)`), and the chosen pane beside
+/// it under its title and one-line subtitle, on the soft wash (`glassWash`). Words sit on plain cards.
 ///
+/// - Search filters the rows (`SettingsPanes.matches`); Return opens the first one left.
+/// - Summaries & Models shows its Summaries | Models control at the header's trailing end.
 /// - The selected pane is `MacSettingsNavigator.pane`, so everything that opens Settings at a tab or a page lands on its
 ///   pane. The first time Settings opens in a run it opens at the pane last shown on this Mac
 ///   (`AppSettings.macSettingsPane`, through `SettingsPanes.restored`), unless something chose one first; every pane
@@ -27,6 +31,8 @@ struct MacSettingsSidebarWindow: View {
     @Environment(AppUpdater.self) private var updater
     @Environment(MacSelection.self) private var selection
     @Environment(MacWindowOpener.self) private var opener
+    @Environment(ShortcutSettings.self) private var shortcutSettings
+    @Environment(ShortcutPermissions.self) private var permissions
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
@@ -37,22 +43,27 @@ struct MacSettingsSidebarWindow: View {
     /// Settings → Summaries → Add Model… → "Add a Server Address…".
     @State private var addingServer = false
     @FocusState private var sidebarFocused: Bool
+    /// "Search Settings".
+    @State private var search = ""
 
-    /// The board's window: 880 wide, at least 760 by 560, the sidebar 216.
-    static let idealSize = CGSize(width: 880, height: 660)
+    /// The board's window: 960 wide, at least 760 by 560; the sidebar's glass panel is 216 inside its 8 pt insets.
+    static let idealSize = CGSize(width: 960, height: 680)
     static let minimumSize = CGSize(width: 760, height: 560)
-    static let sidebarWidth: CGFloat = 216
+    static let sidebarWidth: CGFloat = 216 + 2 * GlassMetrics.sidebarInset
 
     var body: some View {
-        let rows = MacSettingsOverviewRows.rows(env: env, claude: claude, updater: updater)
+        let input = MacSettingsOverviewRows.input(env: env, claude: claude, updater: updater,
+                                                  shortcuts: shortcutSettings, permissions: permissions)
+        let rows = SettingsOverview.rows(input)
         HStack(spacing: 0) {
-            sidebar(rows)
+            sidebar(rows, input: input)
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: Self.minimumSize.width, idealWidth: Self.idealSize.width, maxWidth: .infinity,
                minHeight: Self.minimumSize.height, idealHeight: Self.idealSize.height, maxHeight: .infinity)
         .background { paneKeys }
+        .glassWash()
         .environment(router)
         .sheet(isPresented: $addingServer) { AddServerSheet { addingServer = false } }
         .toast(toastText, systemImage: toastIcon, id: toastID)
@@ -77,35 +88,76 @@ struct MacSettingsSidebarWindow: View {
 
     // MARK: Sidebar
 
-    private func sidebar(_ rows: [SettingsOverviewRow]) -> some View {
+    /// The glass sidebar: the search field, then the groups. The rows' scroll view takes the keyboard focus (↑ and ↓
+    /// move between panes); the search field is outside it.
+    private func sidebar(_ rows: [SettingsOverviewRow], input: SettingsOverview.Input) -> some View {
+        GlassSidebar {
+            VStack(alignment: .leading, spacing: 0) {
+                searchField
+                    .padding(.horizontal, 10)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
+                paneList(rows, input: input)
+            }
+        }
+        .frame(width: Self.sidebarWidth)
+        .frame(maxHeight: .infinity)
+    }
+
+    /// "Search Settings": a plain field on the sidebar (not glass on glass).
+    private var searchField: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DS.Colour.secondary)
+                .accessibilityHidden(true)
+            TextField(SettingsPanes.searchPrompt, text: $search)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .onSubmit { openFirstMatch() }
+                .accessibilityLabel(SettingsPanes.searchPrompt)
+                .accessibilityIdentifier(AX.MacSettings.search)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background { shape.fill(DS.Colour.surface) }
+        .overlay { shape.strokeBorder(DS.Colour.divider, lineWidth: 1) }
+    }
+
+    /// Return in the search field: the first pane left in the list.
+    private func openFirstMatch() {
+        guard let first = SettingsPanes.all.first(where: { SettingsPanes.matches($0, search: search) }) else { return }
+        select(first)
+    }
+
+    private func paneList(_ rows: [SettingsOverviewRow], input: SettingsOverview.Input) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(SettingsPanes.groups.indices, id: \.self) { g in
                     let group = SettingsPanes.groups[g]
-                    if let heading = group.heading {
-                        Text(heading)
-                            .font(.system(size: 11, weight: .semibold))
+                    let panes = group.panes.filter { SettingsPanes.matches($0, search: search) }
+                    if let heading = group.heading, !panes.isEmpty {
+                        Text(heading.uppercased())
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(DS.Colour.secondary)
                             .padding(.leading, 8)
-                            .padding(.top, 10)
+                            .padding(.top, 12)
                             .padding(.bottom, 2)
+                            .accessibilityLabel(heading)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    ForEach(group.panes, id: \.self) { pane in
-                        sidebarRow(pane, suffix: SettingsPanes.suffix(for: pane, rows: rows))
+                    ForEach(panes, id: \.self) { pane in
+                        sidebarRow(pane, suffix: SettingsPanes.suffix(for: pane, rows: rows, input: input))
                     }
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
         }
         .scrollIndicators(.never)
-        .frame(width: Self.sidebarWidth)
         .frame(maxHeight: .infinity)
-        .background(DS.Colour.surface.opacity(0.55))
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(DS.Colour.divider).frame(width: 1).accessibilityHidden(true)
-        }
         .focusable()
         .focused($sidebarFocused)
         .focusEffectDisabled()
@@ -179,8 +231,11 @@ struct MacSettingsSidebarWindow: View {
         .accessibilityHidden(true)
     }
 
+    /// Selects a pane. Choosing the pane already shown changes nothing (so a click on Summaries & Models keeps its
+    /// segment); `.models` still switches the segment of the pane that holds it.
     private func select(_ pane: MacSettingsPane) {
         if pane != .sharing { navigator.sharePerson = nil }
+        guard pane != navigator.pane else { return }
         navigator.pane = pane
     }
 
@@ -194,12 +249,12 @@ struct MacSettingsSidebarWindow: View {
         }
     }
 
-    /// A pane: its title (20 pt bold) and its sections 10 pt apart (the boards' gap), scrolling; a new scroll view per pane, so each opens at its top
-    /// and the Shortcuts section sees itself come on screen.
+    /// A pane: its title (22 pt bold) with its subtitle, and its sections 10 pt apart (the boards' gap), scrolling; a
+    /// new scroll view per pane, so each opens at its top and Dictation's permissions see themselves come on screen.
     private func scrollPane(_ pane: MacSettingsPane) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
-                paneTitle(pane)
+                paneHeader(pane)
                 MacSettingsPaneContent(pane: pane, open: { select($0) }, onAddServer: { addingServer = true },
                                        showToast: showToast)
             }
@@ -209,20 +264,33 @@ struct MacSettingsSidebarWindow: View {
             .padding(.bottom, 20)
         }
         .id(pane)
-        .screenBackground()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Settings.screen)
     }
 
-    private func paneTitle(_ pane: MacSettingsPane) -> some View {
-        Text(pane.title)
-            .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(DS.Colour.ink)
-            .padding(.leading, 2)
-            .padding(.bottom, 4)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityValue(pane.title)
-            .accessibilityIdentifier(AX.MacSettings.paneTitle)
+    /// The pane's title and one-line subtitle; Summaries & Models has its Summaries | Models control at the right.
+    private func paneHeader(_ pane: MacSettingsPane) -> some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pane.title)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(DS.Colour.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityValue(pane.title)
+                    .accessibilityIdentifier(AX.MacSettings.paneTitle)
+                Text(pane.subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(AX.MacSettings.paneSubtitle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if pane == .summaries {
+                MacSummariesSegmentControl()
+            }
+        }
+        .padding(.leading, 2)
+        .padding(.bottom, 4)
     }
 
     /// Sharing (`sharing-ui.md`): its own `NavigationStack`, so a person's page is pushed in the pane with a back
@@ -232,7 +300,7 @@ struct MacSettingsSidebarWindow: View {
         return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
-                    paneTitle(.sharing)
+                    paneHeader(.sharing)
                     if Self.hasSharing(env) {
                         SharingSettingsSection()
                     } else {
@@ -245,7 +313,7 @@ struct MacSettingsSidebarWindow: View {
                 .padding(.top, 16)
                 .padding(.bottom, 20)
             }
-            .screenBackground()
+            .glassWash()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.Settings.screen)
             .navigationDestination(item: $navigator.sharePerson) { id in

@@ -44,3 +44,18 @@ extension AX.Home {
     /// The Stop Receiving confirmation's Stop Receiving.
     static let leaveConfirm = "home.leaveConfirm"
 }
+
+// Glass build of 2026-12-19 (`iphone-glass.md`).
+extension AX.Home {
+    /// The plain "Home" title shown until a space exists (the switcher takes its place after).
+    static let title = "home.title"
+    /// The first-run home's three steps, and "or import an audio file" under "Tap to start your first recording".
+    /// The promise itself keeps `home.empty`.
+    static let firstSteps = "home.first.steps"
+    static let firstImport = "home.first.import"
+}
+
+extension AX.Home.More {
+    /// "New Space…" in the ⋯ menu.
+    static let newSpace = "home.more.newSpace"
+}

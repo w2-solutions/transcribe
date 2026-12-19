@@ -11,9 +11,13 @@ import TranscribeKit
 /// playback, and rebuilding the chips under an open menu closed it before an item could be chosen (G4, the Mac).
 struct TranscriptPeopleChips: View, Equatable {
     let chips: [TranscriptChip]
+    /// The Mac inspector's Info tab (glass build of 2026-12-19): each person's talk time by speaker, from
+    /// `TranscriptInfo.people`. Set, the chips are drawn one to a row, the one who talked most first, each over its
+    /// talk-time bar with "18:20 · 44%" at the right; the chips, their menus and their ids are the same.
+    var talk: [TranscriptInfo.Person]? = nil
     let onAction: (TranscriptChip, TranscriptChip.Action) -> Void
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.chips == rhs.chips }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.chips == rhs.chips && lhs.talk == rhs.talk }
 
     var body: some View {
         lines
@@ -27,6 +31,64 @@ struct TranscriptPeopleChips: View, Equatable {
     /// tests (G4), while the same menu style opens everywhere else; the row keeps the menu out of the custom layout
     /// whenever it can (T5, a blind fix: not yet shown to be the cause). iPhone: the flow, as before.
     @ViewBuilder private var lines: some View {
+        if let talk {
+            talkRows(talk)
+        } else {
+            flowingLines
+        }
+    }
+
+    /// One row per person in talk-time order: the chip (its index, and so its id, is its place in `chips`), the note
+    /// ("You", "Recognised"), the talk time, and the bar under them. A chip with no talk-time entry (a discarded
+    /// voice) comes last, without a bar.
+    private func talkRows(_ talk: [TranscriptInfo.Person]) -> some View {
+        let indexed = Array(chips.enumerated())
+        let listed: [TalkRow] = talk.compactMap { person in
+            guard let entry = indexed.first(where: { $0.element.key == person.key }) else { return nil }
+            return TalkRow(index: entry.offset, chip: entry.element, person: person)
+        }
+        let listedKeys = Set(talk.map(\.key))
+        let rest = indexed.filter { !listedKeys.contains($0.element.key) }
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(listed) { row in
+                let person = row.person
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .center, spacing: 8) {
+                        chipView(row.chip, index: row.index)
+                        if let note = person.note {
+                            Text(note)
+                                .font(DS.Typo.meta)
+                                .foregroundStyle(DS.Colour.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Text(person.talkText)
+                            .font(DS.Typo.meta.monospacedDigit())
+                            .foregroundStyle(DS.Colour.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .accessibilityLabel("\(TranscriptInfo.talkTimeHeading): \(person.talkText)")
+                            .accessibilityIdentifier(AX.Inspector.talkTime(row.index))
+                    }
+                    TalkTimeBar(fraction: person.share, slot: person.slot)
+                        .accessibilityHidden(true)
+                }
+            }
+            ForEach(rest, id: \.element.id) { entry in
+                chipView(entry.element, index: entry.offset)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private struct TalkRow: Identifiable {
+        let index: Int
+        let chip: TranscriptChip
+        let person: TranscriptInfo.Person
+        var id: TranscriptChip.ID { chip.id }
+    }
+
+    @ViewBuilder private var flowingLines: some View {
         #if os(macOS)
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 6) { chipViews }

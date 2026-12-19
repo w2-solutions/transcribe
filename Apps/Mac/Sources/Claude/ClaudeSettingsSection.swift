@@ -14,10 +14,12 @@ import TranscribeMCPHost
 /// prompt), "Allowed apps" (each with Remove…), and "How allowing works", a link that shows how that works.
 /// Read-only access.
 ///
-/// With the redesign of 2026-12-16 (`spaces.md` "Let Claude read"): "Let Claude read recordings in
-/// no space" under the main switch (`AppSettings.claudeReadsNoSpace`, per Mac), and under the card the spaces Claude
-/// can't read ("Claude doesn't read: Personal", `ClaudeSpaceGate.unreadableSpaceNames`), each name opening that
-/// space's page in a sheet.
+/// With the glass build of 2026-12-19 (board S-Mac-AIApps; `claude-access.md` "AI app access pane (glass build)"):
+/// under the switch, what AI apps can do and, in amber, that what they read goes to the company behind the app; then
+/// "What they can read", a switch per space (`SpaceRules.claudeCanRead`, the rule the space's own page sets; the
+/// space's name opens that page in a sheet) and "Recordings in no space" (`AppSettings.claudeReadsNoSpace`, per Mac),
+/// beside "Add Transcribe to an app" when the pane is 560 pt wide or more. The "AI apps don't read: …" line of the
+/// redesign of 2026-12-16 is gone: the rows say it ("4 recordings · not read").
 struct ClaudeSettingsSection: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(ClaudeAccess.self) private var claude
@@ -30,10 +32,16 @@ struct ClaudeSettingsSection: View {
     @State private var showAllowNote = false
     @State private var removing: AllowedClient?
     @State private var claudeInstalled = ClaudeDesktopInstaller.claudeURL != nil
-    /// Every tag and space here; the spaces decide what Claude can't read.
+    /// Every tag and space here; the spaces decide what AI apps can read.
     @Query private var tagModels: [Tag]
-    /// The space whose page a name in "Claude doesn't read" opened.
+    /// Every recording here, for each space's count under its name.
+    @Query private var recordings: [Recording]
+    /// The space whose page a name under "What they can read" opened.
     @State private var openSpace: OpenSpace?
+    /// A space's switch could not be saved.
+    @State private var errorMessage: String?
+    /// The section's width: "What they can read" and "Add Transcribe to an app" sit side by side from 560 pt.
+    @State private var width: CGFloat = 0
 
     var body: some View {
         let on = claude.isEnabled
@@ -41,17 +49,8 @@ struct ClaudeSettingsSection: View {
         VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             ListCard {
                 masterRow(on: on)
-                if on {
-                    SettingsListToggle(title: Self.noSpaceTitle,
-                                       isOn: Binding(get: { env.settings.claudeReadsNoSpace },
-                                                     set: { env.settings.claudeReadsNoSpace = $0 }))
-                        .accessibilityIdentifier(AX.MacSettings.Claude.noSpace)
-                }
             }
-            if on {
-                unreadSpaces
-            }
-            note(explanation, id: AX.Claude.explanation)
+            explanationBlock
             if on {
                 if !claude.pendingRequests.isEmpty {
                     SectionHeading(Self.waitingHeading, style: .list)
@@ -61,11 +60,19 @@ struct ClaudeSettingsSection: View {
                         }
                     }
                 }
-                SectionHeading(Self.addHeading, style: .list)
-                ListCard {
-                    setupRows(setupDisabled: Self.setupDisabled(problem))
+                if width >= Self.twoColumnWidth {
+                    HStack(alignment: .top, spacing: 12) {
+                        readColumn
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        addColumn(problem)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                } else {
+                    readColumn
+                    addColumn(problem)
                 }
                 allowedApps
+                ListFootnote(Self.allowedFootnote, id: AX.AIAccess.allowedFootnote)
                 howAllowing
                 if showMCPHelp {
                     note(Self.mcpConfigHelp, id: AX.Claude.mcpConfigHelp)
@@ -85,6 +92,8 @@ struct ClaudeSettingsSection: View {
                      id: AX.Claude.removeHelp)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Claude.section)
         .onAppear { claudeInstalled = ClaudeDesktopInstaller.claudeURL != nil }
@@ -108,6 +117,33 @@ struct ClaudeSettingsSection: View {
         } message: { app in
             Text("\(app.name) won’t be able to read your transcripts. If it asks again, Transcribe shows a new request.")
         }
+        .alert(SpacesCopy.couldntSave, isPresented: Binding(get: { errorMessage != nil },
+                                                            set: { if !$0 { errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private static let twoColumnWidth: CGFloat = 560
+
+    /// "What they can read": the heading, the card of spaces and its footnote.
+    private var readColumn: some View {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            SectionHeading(Self.readHeading, style: .list, id: AX.AIAccess.readHeading)
+            spacesCard
+            ListFootnote(Self.readFootnote, id: AX.AIAccess.readFootnote)
+        }
+    }
+
+    /// "Add Transcribe to an app": the heading and the setup rows.
+    private func addColumn(_ problem: HelperProblem?) -> some View {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            SectionHeading(Self.addHeading, style: .list)
+            ListCard {
+                setupRows(setupDisabled: Self.setupDisabled(problem))
+            }
+        }
     }
 
     // MARK: Board S-Mac-Claude
@@ -116,6 +152,9 @@ struct ClaudeSettingsSection: View {
     static let waitingHeading = "Waiting for you"
     static let addHeading = "Add Transcribe to an app"
     static let allowedHeading = "Allowed apps"
+    static let readHeading = "What they can read"
+    static let readFootnote = "Also recordings others share with you. Never audio or voice data."
+    static let allowedFootnote = "Adding an app with a button above also allows it, for 10 minutes. Any other app asks first, with a code to check."
     static let howAllowingTitle = "How allowing works"
     static let copyMCPConfigTitle = "Copy MCP Config for Another App"
     static let mcpConfigHelp = "Paste it into the app’s MCP settings or config file, merging it with any servers already listed. Use it within 10 minutes and the app is allowed straight away; after that, Transcribe asks you first."
@@ -126,6 +165,15 @@ struct ClaudeSettingsSection: View {
     private func masterRow(on: Bool) -> some View {
         let status = Self.statusValue(claude.status)
         return HStack(spacing: SettingsListMetrics.spacing) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(DS.Colour.accentFill)
+                .frame(width: 28, height: 28)
+                .overlay {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(DS.Colour.accentText)
+                }
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(Self.masterTitle)
                     .modifier(SettingsListTitleFont())
@@ -177,42 +225,85 @@ struct ClaudeSettingsSection: View {
 
     // MARK: Spaces
 
-    static let noSpaceTitle = "Let AI apps read recordings in no space"
-    static let unreadLead = "AI apps don’t read:"
+    static let noSpaceTitle = "Recordings in no space"
+    static let notRead = "not read"
 
-    /// The spaces Claude can't read, in space order; empty when it reads every space.
-    private var unreadableSpaces: [UnreadSpace] {
-        let gate = ClaudeSpaceGate(folders: tagModels, readsNoSpace: env.settings.claudeReadsNoSpace)
-        let spaces = tagModels.filter(\.isSpace)
-        return gate.unreadableSpaceNames.compactMap { name in
-            spaces.first(where: { $0.name == name }).map { UnreadSpace(id: $0.id, name: name) }
+    /// The spaces here, in switcher order.
+    private var spaceItems: [SpaceItem] { Spaces.items(tagModels) }
+
+    /// "12 recordings", and " · not read" while the switch is off.
+    static func spaceLine(count: Int, reads: Bool) -> String {
+        let text = Spaces.recordingsText(count)
+        return reads ? text : text + " · " + notRead
+    }
+
+    /// One row per space (its name opens the space's page; its switch is the space's "Let AI apps read", the same
+    /// rule as on that page), then "Recordings in no space" (`AppSettings.claudeReadsNoSpace`, per Mac).
+    private var spacesCard: some View {
+        let spaces = spaceItems
+        let known = Set(spaces.map(\.id))
+        let noSpaceCount = recordings.count { recording in
+            guard let id = recording.spaceID else { return true }
+            return !known.contains(id)
+        }
+        return ListCard {
+            ForEach(Array(spaces.enumerated()), id: \.element.id) { index, space in
+                spaceRow(space, index: index, count: recordings.count { $0.spaceID == space.id })
+            }
+            noSpaceRow(count: noSpaceCount)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.AIAccess.spaces)
+    }
+
+    private func spaceRow(_ space: SpaceItem, index: Int, count: Int) -> some View {
+        let reads = space.rules.claudeCanRead
+        let line = Self.spaceLine(count: count, reads: reads)
+        return HStack(spacing: SettingsListMetrics.spacing) {
+            Button { openSpace = OpenSpace(id: space.id) } label: {
+                SettingsListRow(space.name, subtitle: line)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(space.name)
+            .accessibilityValue(reads ? "read" : Self.notRead)
+            .accessibilityHint("Opens the space")
+            .accessibilityIdentifier(AX.AIAccess.space(index))
+            Toggle(SpacesCopy.letClaudeRead(space.name),
+                   isOn: Binding(get: { reads }, set: { setReads($0, space: space) }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(DS.Colour.accent)
+                .accessibilityIdentifier(AX.AIAccess.spaceSwitch(index))
         }
     }
 
-    /// "Claude doesn't read: Personal, Family", each name a link to its space's page. Nothing when every space is read.
-    @ViewBuilder private var unreadSpaces: some View {
-        let spaces = unreadableSpaces
-        if !spaces.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(Self.unreadLead).foregroundStyle(DS.Colour.secondary)
-                ForEach(spaces.indices, id: \.self) { index in
-                    let space = spaces[index]
-                    Button { openSpace = OpenSpace(id: space.id) } label: {
-                        Text(index < spaces.count - 1 ? space.name + "," : space.name)
-                            .foregroundStyle(DS.Colour.accentText)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(space.name)
-                    .accessibilityHint("Opens the space")
-                    .accessibilityIdentifier(AX.MacSettings.Claude.unreadSpace(index))
-                }
-            }
-            .font(.system(size: 12))
-            .padding(.horizontal, 4)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(Self.unreadLead)
-            .accessibilityValue(spaces.map(\.name).joined(separator: ", "))
-            .accessibilityIdentifier(AX.MacSettings.Claude.unreadSpaces)
+    private func noSpaceRow(count: Int) -> some View {
+        let reads = env.settings.claudeReadsNoSpace
+        return HStack(spacing: SettingsListMetrics.spacing) {
+            SettingsListRow(Self.noSpaceTitle, subtitle: Self.spaceLine(count: count, reads: reads))
+                .accessibilityHidden(true)
+            Toggle(Self.noSpaceTitle,
+                   isOn: Binding(get: { env.settings.claudeReadsNoSpace },
+                                 set: { env.settings.claudeReadsNoSpace = $0 }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(DS.Colour.accent)
+                .accessibilityHint(Spaces.recordingsText(count))
+                .accessibilityIdentifier(AX.MacSettings.Claude.noSpace)
+        }
+    }
+
+    /// A space's switch: its `SpaceRules.claudeCanRead`, written as the space's own page writes it
+    /// (`SpaceDetailView.setClaude`).
+    private func setReads(_ on: Bool, space: SpaceItem) {
+        var next = space.rules
+        next.claudeCanRead = on
+        do {
+            try env.store.setRules(next, forSpace: space.id)
+        } catch {
+            errorMessage = LibraryErrors.message(for: error)
         }
     }
 
@@ -243,7 +334,7 @@ struct ClaudeSettingsSection: View {
                     showToast("That request has expired. Ask the app again.", "exclamationmark.triangle")
                 }
             }
-            .buttonStyle(ClaudePrimaryPillStyle())
+            .buttonStyle(PillButtonStyle(.primary))
             .accessibilityIdentifier(AX.Claude.requestAllow(request.id))
         }
         .padding(.vertical, SettingsListMetrics.verticalPadding)
@@ -278,26 +369,29 @@ struct ClaudeSettingsSection: View {
     /// Add to Claude Code, Add to Claude Desktop… and Copy Claude Desktop Config: each a title with its button at the
     /// right (the buttons carry the ids).
     @ViewBuilder private func setupRows(setupDisabled: Bool) -> some View {
-        setupRow("Add to Claude Code", button: "Copy Command", disabled: setupDisabled, id: AX.Claude.addCode) {
+        setupRow("Add to Claude Code", subtitle: "Copies a command for Terminal", button: "Copy Command",
+                 disabled: setupDisabled, id: AX.Claude.addCode) {
             addToClaudeCode()
         }
-        setupRow("Add to Claude Desktop…", button: claudeInstalled ? "Install" : "Not installed",
+        setupRow("Add to Claude Desktop…", subtitle: "Opens Claude to install it",
+                 button: claudeInstalled ? "Install" : "Not installed",
                  disabled: setupDisabled || !claudeInstalled, id: AX.Claude.addDesktop) {
             addToClaudeDesktop()
         }
-        setupRow("Copy Claude Desktop Config", button: "Copy", disabled: setupDisabled,
-                 id: AX.Claude.copyDesktopConfig) {
+        setupRow("Copy Claude Desktop Config", subtitle: "If Install doesn’t work", button: "Copy",
+                 disabled: setupDisabled, id: AX.Claude.copyDesktopConfig) {
             copyDesktopConfig()
         }
-        setupRow(Self.copyMCPConfigTitle, button: "Copy", disabled: setupDisabled, id: AX.Claude.copyMCPConfig) {
+        setupRow(Self.copyMCPConfigTitle, subtitle: "Cursor, VS Code and others", button: "Copy",
+                 disabled: setupDisabled, id: AX.Claude.copyMCPConfig) {
             copyMCPConfig()
         }
     }
 
-    private func setupRow(_ title: String, button: String, disabled: Bool, id: String,
+    private func setupRow(_ title: String, subtitle: String, button: String, disabled: Bool, id: String,
                           action: @escaping () -> Void) -> some View {
         HStack(spacing: SettingsListMetrics.spacing) {
-            SettingsListRow(title, titleColour: disabled ? DS.Colour.secondary : DS.Colour.ink)
+            SettingsListRow(title, subtitle: subtitle, titleColour: disabled ? DS.Colour.secondary : DS.Colour.ink)
             Button(button, action: action)
                 .buttonStyle(SettingsPillButtonStyle())
                 .disabled(disabled)
@@ -308,11 +402,41 @@ struct ClaudeSettingsSection: View {
         }
     }
 
-    private var explanation: String {
-        let base = "Apps that use MCP on this Mac, such as Claude Code, Claude Desktop, Cursor or VS Code, can list your recordings, and those others share with you, and read their transcripts and summaries, with times and speaker names. They can’t change anything or play audio. What an app reads is sent to the company behind it (Anthropic, for Claude), and the app may keep it in its own chats and logs; deleting a recording here doesn’t remove those copies."
+    /// What AI apps can do, in secondary text.
+    private var readsText: String {
+        let base = "Apps that use MCP on this Mac, such as Claude Code, Claude Desktop, Cursor or VS Code, can list your recordings, and those others share with you, and read their transcripts and summaries, with times and speaker names. They can’t change anything or play audio."
         let syncOn = env.sync != nil && env.settings.syncEnabled
         return syncOn ? base + " This includes recordings synced from your other devices." : base
     }
+
+    /// Where what they read goes: the board's amber line (a warning, so amber).
+    static let sentText = "What an app reads is sent to the company behind it (Anthropic, for Claude), and the app may keep it in its own chats and logs; deleting a recording here doesn’t remove those copies."
+
+    /// The explanation under the switch: what AI apps can do (secondary), then where what they read goes (amber).
+    /// One element for VoiceOver and the tests, holding both.
+    private var explanationBlock: some View {
+        let full = explanation
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(readsText)
+                .foregroundStyle(DS.Colour.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(Self.sentText)
+                .foregroundStyle(DS.Colour.warningText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 12))
+        .lineSpacing(2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(full)
+        .accessibilityValue(full)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityIdentifier(AX.Claude.explanation)
+    }
+
+    /// The whole explanation, as VoiceOver reads it.
+    private var explanation: String { readsText + " " + Self.sentText }
 
     /// A footnote under a card (12 pt secondary, inset 4, as `ListFootnote`), in another colour for a problem.
     private func note(_ text: String, id: String, colour: Color = DS.Colour.secondary) -> some View {
@@ -435,26 +559,7 @@ struct ClaudeSettingsSection: View {
     }
 }
 
-/// A space Claude can't read, for the line under the card.
-private struct UnreadSpace {
-    let id: UUID
-    let name: String
-}
-
-/// The space a name in "Claude doesn't read" opened (`sheet(item:)` needs an `Identifiable`).
+/// The space a name under "What they can read" opened (`sheet(item:)` needs an `Identifiable`).
 private struct OpenSpace: Identifiable {
     let id: UUID
-}
-
-/// A screen's one primary action as a Mac pill (board S-Mac-Claude's Allow): white text on accent, 24 high.
-private struct ClaudePrimaryPillStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(DS.Colour.onAccent)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.accent))
-            .opacity(configuration.isPressed ? 0.7 : 1)
-    }
 }

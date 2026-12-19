@@ -4,255 +4,91 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The search at the top of the Mac home's list (2026-12-18, Liam: across the window it left its right side empty):
-/// the field, and under it "Person ▾", "Tag ▾", "When ▾" and "Whose ▾". It narrows the timeline itself
-/// (`MacHomeState.query`); in People a plain "Search People" field takes its place (no menus), whose words narrow the
-/// People list (`MacHomeState.peopleSearchText`).
+/// The strip at the top of a list column (the timeline's, People's) that the window's top bar floats over (glass
+/// build of 2026-12-19; `MacTopBar` holds the Record capsule and the search field), and under it, on Recordings while
+/// searching (`MacHomeState.searchActive`), the scope bar (`MacSearchScopeBar`: Person, Tag, When, From).
 ///
-/// Keys in the field, as the old Mac search: ↓ and ↑ move a highlight through the suggestions, Return takes the
-/// highlighted one (else keeps the words), Esc clears the words and then leaves the field, Delete in an empty field
-/// removes the last choice. ⌘F (Find) focuses it while no transcript has the keyboard focus.
+/// Keys in the search field, as before: ↓ and ↑ move a highlight through the suggestions, Return takes the highlighted
+/// one (else keeps the words), Esc clears the words and then leaves the field, Delete in an empty field removes the
+/// last choice. Search Library (⌥⌘F; ⌘F while no transcript shows) focuses it.
 struct MacHomeHeader: View {
     @State private var home = MacHomeState.shared
 
     var body: some View {
-        Group {
-            switch home.pane {
-            case .recordings: MacHomeSearchField()
-            case .people: MacPeopleSearchField()
+        VStack(spacing: 0) {
+            Color.clear
+                .frame(height: MacHomeMetrics.topBarHeight)
+                .accessibilityHidden(true)
+            if home.pane == .recordings, home.searchActive {
+                MacSearchScopeBar()
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
-        // The suggestions float over the list below.
-        .zIndex(1)
     }
 }
 
-/// The search field and its four menus. Its own view with its own queries, so the timeline never redraws for it; the
-/// words are a child of their own (`MacHomeSearchText`), so a keystroke redraws only the words and their suggestions,
-/// never the menus (which read every voice's recordings).
-private struct MacHomeSearchField: View {
+/// The top bar's search on Recordings: the field in its glass capsule. Its own view with its own queries, so the
+/// timeline never redraws for it; the words are a child of their own (`MacHomeSearchText`), so a keystroke redraws
+/// only the words and their suggestions. People or tags that went leave the search here, whether or not the scope bar
+/// shows.
+struct MacTopBarSearch: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.tagIconStyle) private var tagIconStyle
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
     @Query private var folders: [Folder]
     @Query private var profiles: [VoiceProfile]
     @State private var home = MacHomeState.shared
-    @State private var customRange = false
 
     var body: some View {
-        @Bindable var home = home
         let environment = SearchEnvironment(now: env.clock.now)
         let spaces = Spaces.items(folders)
         let people = SearchTabModel.people(profiles, environment: environment)
         let tags = SearchTabModel.tags(folders, recordings: recordings)
-        // The people who share with this account: Person ▾ lists them after the voices, and a sender's choice reads
-        // their name (`search-tab.md` "Shared by one sender").
-        let sections = env.sharedWithMe?.sections() ?? []
-        let senders = SearchSender.make(sections, slots: sections.isEmpty ? [:]
-                                            : TimelineSenderColours.slots(env: env, profiles: profiles))
-        let chips = home.query.chips(spaces: spaces, people: people.map(\.person), tags: tags, senders: senders,
-                                     environment: environment)
-        let menus = SearchTabModel.macMenus(query: home.query, people: people, tags: tags,
-                                            months: SearchMenus.months(recordings, environment: environment),
-                                            senders: senders, environment: environment)
-        VStack(alignment: .leading, spacing: 4) {
-            MacHomeSearchText(spaces: spaces, people: people.map(\.person), tags: tags, environment: environment)
-                .padding(.leading, 12)
-                .padding(.trailing, 10)
-                .frame(height: MacHomeMetrics.searchHeight)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.neutralFill))
-                .zIndex(1)
-            // Scrolls when long names are chosen in several menus.
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    personMenu(menus.person, chips: chips)
-                    tagMenu(menus.tag, chips: chips)
-                    whenMenu(menus.when, chips: chips)
-                    whoseMenu(menus.whose, chips: chips)
-                }
+        let senderKeys = (env.sharedWithMe?.sections() ?? []).map(\.ownerKey)
+        MacHomeSearchText(spaces: spaces, people: people.map(\.person), tags: tags, environment: environment)
+            .background { MacSearchActiveTracker() }
+            // People or tags deleted here or by sync leave the search.
+            .onChange(of: profiles.map(\.id)) { _, ids in
+                home.query = home.query.pruned(spaceIDs: [], personIDs: Set(ids), tagIDs: Set(folders.map(\.id)))
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        }
-        // People or tags deleted here or by sync leave the search.
-        .onChange(of: profiles.map(\.id)) { _, ids in
-            home.query = home.query.pruned(spaceIDs: [], personIDs: Set(ids), tagIDs: Set(folders.map(\.id)))
-        }
-        .onChange(of: folders.map(\.id)) { _, ids in
-            home.query = home.query.pruned(spaceIDs: [], personIDs: Set(profiles.map(\.id)), tagIDs: Set(ids))
-        }
-        // A sender who no longer shares with this account leaves the search (Person ▾ no longer lists them).
-        .onChange(of: senders.map(\.ownerKey), initial: true) { _, keys in
-            guard env.sharedWithMe != nil else { return }
-            let known = Set(keys)
-            if !home.query.senderKeys.isSubset(of: known) { home.query.senderKeys.formIntersection(known) }
-        }
-        .sheet(isPresented: $customRange) {
-            CustomRangeSheet(environment: environment, current: home.query.library.dateRange) { from, to in
-                home.query.add(.library(.date(.custom(from: from, to: to))))
+            .onChange(of: folders.map(\.id)) { _, ids in
+                home.query = home.query.pruned(spaceIDs: [], personIDs: Set(profiles.map(\.id)), tagIDs: Set(ids))
             }
-        }
+            // A sender who no longer shares with this account leaves the search (Person ▾ no longer lists them).
+            .onChange(of: senderKeys, initial: true) { _, keys in
+                guard env.sharedWithMe != nil else { return }
+                let known = Set(keys)
+                if !home.query.senderKeys.isSubset(of: known) { home.query.senderKeys.formIntersection(known) }
+            }
     }
+}
 
-    // MARK: Menus
+/// Keeps `MacHomeState.searchActive` in step: the field has the focus, the pointer is over the scope bar (one of its
+/// menus may be open), or the search holds words or a choice. Draws nothing; its own view, so a keystroke redraws only
+/// it.
+private struct MacSearchActiveTracker: View {
+    @State private var home = MacHomeState.shared
 
-    /// "Person ▾": every saved person, each a checkmark toggle, then after a divider the people who share with this
-    /// account ("Shared by Sam"; `mac.home.menu.person.sender.<i>`, counted among the senders).
-    private func personMenu(_ items: [SearchMenuItem], chips: [SearchTabChip]) -> some View {
-        headerMenu(.person, slug: "person", chips: chips) {
-            if items.isEmpty {
-                Text(SearchTabCopy.noPeople)
+    var body: some View {
+        let active = home.searchFieldFocused || home.scopeBarHovered || !home.fieldText.isEmpty
+            || home.query.hasFilterChips
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: active, initial: true) { _, now in
+                if home.searchActive != now { home.searchActive = now }
             }
-            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                if item.startsGroup { Divider() }
-                toggle(item).accessibilityIdentifier(Self.personItemID(item, index: i, in: items))
-            }
-        }
-    }
-
-    /// A Person ▾ entry's id: a voice by its index, a sender by its place among the senders.
-    private static func personItemID(_ item: SearchMenuItem, index i: Int, in items: [SearchMenuItem]) -> String {
-        if case .sender = item.filter,
-           let first = items.firstIndex(where: { if case .sender = $0.filter { true } else { false } }) {
-            return AX.MacHome.senderMenuItem(i - first)
-        }
-        return AX.MacHome.menuItem("person", "\(i)")
-    }
-
-    /// "Tag ▾": every tag (never a space), then Manage Tags….
-    private func tagMenu(_ items: [SearchMenuItem], chips: [SearchTabChip]) -> some View {
-        headerMenu(.tag, slug: "tag", chips: chips) {
-            if items.isEmpty {
-                Text(SearchTabCopy.noTags)
-            }
-            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                tagToggle(item)
-                    .accessibilityIdentifier(AX.MacHome.menuItem("tag", "\(i)"))
-            }
-            Divider()
-            Button(SearchTabCopy.manageTagsMenu) { home.manageTagsRequested = true }
-                .accessibilityIdentifier(AX.MacHome.menuItem("tag", "manage"))
-        }
-    }
-
-    /// "When ▾": Today, Yesterday, Last 7 days, Last 30 days, Month ▸, Time of day ▸, then Custom range….
-    private func whenMenu(_ pills: [SearchPill], chips: [SearchTabChip]) -> some View {
-        headerMenu(.when, slug: "when", chips: chips) {
-            ForEach(pills) { pill in
-                switch pill.action {
-                case .toggle(let filter):
-                    Toggle(pill.title, isOn: Binding(get: { pill.isSelected }, set: { _ in toggleFilter(filter) }))
-                        .accessibilityIdentifier(AX.MacHome.menuItem("when", pill.id.replacingOccurrences(of: "date.", with: "")))
-                case .menu(let items):
-                    Menu(pill.title) {
-                        ForEach(items) { item in
-                            if item.startsGroup { Divider() }
-                            toggle(item)
-                        }
-                    }
-                    .accessibilityIdentifier(AX.MacHome.menuItem("when", pill.id))
-                case .customRange:
-                    Divider()
-                    Button(pill.isSelected ? pill.title : SearchTabCopy.customRange) { customRange = true }
-                        .accessibilityIdentifier(AX.MacHome.menuItem("when", "custom"))
-                }
-            }
-        }
-    }
-
-    /// "Whose ▾": Everything, Mine, Shared with me (a choice of one).
-    private func whoseMenu(_ items: [SearchMenuItem], chips: [SearchTabChip]) -> some View {
-        headerMenu(.whose, slug: "whose", chips: chips) {
-            ForEach(items) { item in
-                Toggle(item.title, isOn: Binding(get: { item.isSelected }, set: { _ in
-                    withAnimation(reduceMotion ? nil : .snappy) { home.query.add(item.filter) }
-                }))
-                .accessibilityIdentifier(AX.MacHome.menuItem("whose", item.id.replacingOccurrences(of: "whose.", with: "")))
-            }
-        }
-    }
-
-    private func toggle(_ item: SearchMenuItem, label: String? = nil) -> some View {
-        Toggle(label ?? item.title, isOn: Binding(get: { item.isSelected }, set: { _ in toggleFilter(item.filter) }))
-            .accessibilityLabel(item.accessibilityLabel)
-    }
-
-    /// A tag in Tag ▾, in the look chosen in Tag icons: "💼  Work", or the symbol as the item's image.
-    private func tagToggle(_ item: SearchMenuItem) -> some View {
-        Toggle(isOn: Binding(get: { item.isSelected }, set: { _ in toggleFilter(item.filter) })) {
-            if let emoji = item.emoji {
-                TagMenuLabel(emoji: emoji, title: item.title, emojiLine: "\(emoji)  \(item.title)")
-            } else {
-                Text(item.title)
-            }
-        }
-        .accessibilityLabel(item.accessibilityLabel)
-    }
-
-    private func toggleFilter(_ filter: SearchTabFilter) {
-        withAnimation(reduceMotion ? nil : .snappy) { home.query.toggle(filter) }
-    }
-
-    /// A menu under the field: its name while nothing in it is chosen ("Person ▾"), else what is chosen, in ink.
-    private func headerMenu<Content: View>(_ kind: SearchTabFilter.Kind, slug: String, chips: [SearchTabChip],
-                                           @ViewBuilder content: () -> Content) -> some View {
-        let chosen = chips.contains { $0.kind == kind }
-        // A chosen tag reads "💼 Clients" as text; with Tag icons set to Symbols its symbol leads instead, so the
-        // emoji and the symbol never show together.
-        let symbolEmoji = kind == .tag ? chips.first { $0.kind == .tag }?.emoji
-            .flatMap { TagSymbol.drawn($0, style: tagIconStyle) != nil ? $0 : nil } : nil
-        let titleChips = symbolEmoji == nil ? chips : chips.map { MacTagText.withoutEmoji($0, $0.emoji) }
-        let title = MacHomeModel.menuTitle(kind, chips: titleChips)
-        return Menu {
-            content()
-        } label: {
-            HStack(spacing: 3) {
-                if let symbolEmoji {
-                    TagGlyph(symbolEmoji).font(.system(size: 11, weight: .semibold))
-                }
-                Text(title)
-                    .font(.system(size: 12, weight: chosen ? .semibold : .medium))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-            }
-            .foregroundStyle(chosen ? DS.Colour.ink : DS.Colour.secondary)
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(chosen ? DS.Colour.surface : Color.clear))
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .tint(DS.Colour.ink)
-        .accessibilityLabel(MacHomeModel.menuName(kind))
-        .accessibilityValue(MacHomeModel.menuValue(kind, chips: chips))
-        .accessibilityIdentifier(AX.MacHome.menu(slug))
     }
 }
 
 /// People's search (board P-Mac-People): "Search People", no menus and no suggestions. Esc clears the words, then
 /// leaves the field; ⌘F (Find) focuses it while People shows. The People list reads the words as they are typed (it is
 /// a short list, so no debounce).
-private struct MacPeopleSearchField: View {
+struct MacPeopleSearchField: View {
     @Environment(MacSelection.self) private var selection
     @State private var home = MacHomeState.shared
     @FocusState private var focused: Bool
 
     var body: some View {
         @Bindable var home = home
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(DS.Colour.secondary)
-                .accessibilityHidden(true)
+        GlassSearchField(isFocused: focused) {
             TextField("Search People", text: $home.peopleSearchText)
                 .textFieldStyle(.plain)
                 .font(DS.Typo.listBody)
@@ -264,6 +100,7 @@ private struct MacPeopleSearchField: View {
                 .accessibilityLabel("Search People")
                 // The same id as Recordings' field: only one of the two shows at a time.
                 .accessibilityIdentifier(AX.MacHome.search)
+        } trailing: {
             if !home.peopleSearchText.isEmpty {
                 Button("Clear search", systemImage: "xmark.circle.fill") { home.peopleSearchText = "" }
                     .labelStyle(.iconOnly)
@@ -274,17 +111,13 @@ private struct MacPeopleSearchField: View {
                     .accessibilityIdentifier(AX.MacHome.searchClear)
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(height: MacHomeMetrics.searchHeight)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.neutralFill))
         .onChange(of: selection.searchFocusRequest) { _, _ in focused = true }
     }
 }
 
 /// The field's words: the text field, its clear button and the suggestions floating under it, with the field's keys
 /// and the 150 ms debounce into `MacHomeState.query`.
-private struct MacHomeSearchText: View {
+struct MacHomeSearchText: View {
     let spaces: [SpaceItem]
     let people: [SearchPerson]
     let tags: [SearchTag]
@@ -306,11 +139,7 @@ private struct MacHomeSearchText: View {
         let selectedSpace = Spaces.validSelection(env.settings.selectedSpaceID, in: spaces)
         let query = MacHomeModel.query(home.query, selectedSpace: selectedSpace)
         let suggestions = suggestionList(query: query)
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(DS.Colour.secondary)
-                .accessibilityHidden(true)
+        GlassSearchField(isFocused: focused) {
             TextField(SearchTabCopy.fieldPrompt, text: $home.fieldText)
                 .textFieldStyle(.plain)
                 .font(DS.Typo.listBody)
@@ -345,6 +174,7 @@ private struct MacHomeSearchText: View {
                 }
                 .accessibilityLabel(SearchTabCopy.fieldLabel)
                 .accessibilityIdentifier(AX.MacHome.search)
+        } trailing: {
             if !home.fieldText.isEmpty || home.query.hasFilterChips {
                 Button("Clear search", systemImage: "xmark.circle.fill") {
                     withAnimation(reduceMotion ? nil : .snappy) { home.clearSearch() }
@@ -355,9 +185,11 @@ private struct MacHomeSearchText: View {
                 .foregroundStyle(DS.Colour.tertiary)
                 .help("Clear the search")
                 .accessibilityIdentifier(AX.MacHome.searchClear)
+            } else if !focused {
+                // Search Library's key, while the field is empty and idle (board Main).
+                KeyCap("⌥⌘F")
             }
         }
-        .frame(maxHeight: .infinity)
         .overlay(alignment: .topLeading) {
             if focused || hoveringSuggestions, !suggestions.isEmpty {
                 suggestionPanel(suggestions)
@@ -370,6 +202,12 @@ private struct MacHomeSearchText: View {
                                                          set: { home.query.library.searchText = $0 }),
                                         onTextChange: { highlighted = nil }))
         .onChange(of: selection.searchFocusRequest) { _, _ in focused = true }
+        // The scope bar shows while the field has the focus (`MacSearchActiveTracker`).
+        .onChange(of: focused, initial: true) { _, now in
+            if home.searchFieldFocused != now { home.searchFieldFocused = now }
+        }
+        .onChange(of: home.searchBlurRequest) { _, _ in focused = false }
+        .onDisappear { home.searchFieldFocused = false }
     }
 
     // MARK: Suggestions

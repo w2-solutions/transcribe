@@ -111,11 +111,12 @@ extension SyncSettingsSection {
                                                sharesAudio: env.copy.sharesAudio, receivesShares: env.copy.receivesShares)
         return VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             ListCard {
-                SettingsListToggle(title: SyncCopy.toggleTitle, isOn: Binding(get: { on }, set: { setOn($0, sync: sync) }))
+                SettingsListToggle(title: SyncCopy.toggleTitle, isOn: Binding(get: { on }, set: { setOn($0, sync: sync) }),
+                                   subtitle: SyncWhatSyncs.masterDetail)
                     .accessibilityIdentifier(AX.Sync.master)
                 SettingsListToggle(title: SyncCopy.audioToggleTitle,
                                    isOn: Binding(get: { env.settings.syncAudio }, set: { setAudio($0, sync: sync) }),
-                                   isEnabled: on)
+                                   isEnabled: on, subtitle: SyncWhatSyncs.audioDetail)
                     .accessibilityIdentifier(AX.Sync.audio)
             }
             .confirmationDialog(SyncCopy.leaveTitle, isPresented: $isLeaving, titleVisibility: .visible) {
@@ -136,11 +137,14 @@ extension SyncSettingsSection {
             }
             if env.settings.syncEnabled {
                 #if os(macOS)
+                SectionHeading(SyncWhatSyncs.nowHeading, style: .list)
+                    .padding(.top, 6)
                 macStatusCard(sync, on: on)
                 #else
                 statusCard(sync, on: on)
                 #endif
             }
+            whatSyncs
             SettingsListFootnote(SettingsPagesModel.iCloudFootnote(explanation), id: AX.Sync.explanation)
             if let errorText {
                 Text(errorText)
@@ -169,6 +173,38 @@ extension SyncSettingsSection {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Sync.section)
         .sheet(item: $question) { q in SyncQuestionSheet(question: q) }
+    }
+
+    /// "What syncs" (boards P-Set-iCloud and S-Mac-iCloud, glass build of 2026-12-19): what goes through the user's
+    /// private iCloud while Sync with iCloud is on, each with a tick; on the Mac, "Stays on this Mac" beside it, each
+    /// with a lock. Words on plain cards; shown whether sync is on or off, since it says what the switch would do.
+    @ViewBuilder private var whatSyncs: some View {
+        SectionHeading(SyncWhatSyncs.heading, style: .list)
+            .padding(.top, 6)
+        #if os(macOS)
+        HStack(alignment: .top, spacing: 12) {
+            SyncFactsCard(title: SyncWhatSyncs.syncsTitle, lines: SyncWhatSyncs.syncs, systemImage: "checkmark",
+                          tint: DS.Colour.statusOn, note: nil, id: AX.PhoneSettings.whatSyncs)
+            SyncFactsCard(title: SyncWhatSyncs.staysTitle, lines: SyncWhatSyncs.stays, systemImage: "lock",
+                          tint: DS.Colour.secondary, note: SyncWhatSyncs.staysNote, id: AX.PhoneSettings.staysHere)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        #else
+        ListCard {
+            ForEach(SyncWhatSyncs.phoneRows(audio: env.settings.syncAudio), id: \.title) { row in
+                HStack(spacing: SettingsListMetrics.spacing) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DS.Colour.statusOn)
+                        .frame(width: 22)
+                        .accessibilityHidden(true)
+                    SettingsListRow(row.title, subtitle: row.detail)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.PhoneSettings.whatSyncs)
+        #endif
     }
 
     /// The status lines, the review row and the two pills, in one card.
@@ -299,3 +335,99 @@ extension SyncSettingsSection {
     #endif
 
 }
+
+/// The words of "What syncs" on Settings → iCloud (glass build of 2026-12-19; boards P-Set-iCloud, S-Mac-iCloud). Each
+/// line restates a product rule of `CLAUDE.md` ("Sync is optional…", "Audio syncs as a compressed copy…", "Voices are
+/// matched per microphone…"); change one only with the rule.
+enum SyncWhatSyncs {
+    #if os(macOS)
+    static let heading = "What syncs, and what never does"
+    static let masterDetail = "Your recordings and the people you’ve named, on all your devices, through your private iCloud."
+    static let audioDetail = "A compressed copy, about 15 MB an hour, so a recording plays on your other devices."
+    #else
+    static let heading = "What syncs"
+    static let masterDetail = "Through your private iCloud, to your other devices"
+    static let audioDetail = "A compressed copy, about 15 MB an hour"
+    #endif
+    static let nowHeading = "Now"
+
+    static let syncsTitle = "Syncs through your private iCloud"
+    static let syncs = [
+        "Transcripts, speaker labels and sections",
+        "Summaries and automatic titles",
+        "Tags, spaces and who you share with",
+        "People you’ve named, with their voice samples",
+        "Audio, on Wi-Fi or Ethernet only, while Sync audio is on",
+        "The dictation word list and your model list",
+    ]
+    static let staysTitle = "Stays on this Mac"
+    static let stays = [
+        "Speech processing: every device does its own",
+        "What you dictate, and its audio",
+        "The Always-on last hour, until you save it",
+        "Shortcuts, Record From and model server addresses",
+    ]
+    static let staysNote = "A voice learned on another device is asked about first (“Is this Karan?”) until you confirm it here."
+
+    struct Row { let title: String; let detail: String }
+
+    /// The iPhone's three rows; the Audio row only while this iPhone's Sync audio is on.
+    static func phoneRows(audio: Bool) -> [Row] {
+        var rows = [
+            Row(title: "Transcripts, summaries and titles", detail: "With speaker labels, tags and spaces"),
+            Row(title: "People and their voice profiles", detail: "A voice learned elsewhere is asked about first"),
+        ]
+        if audio {
+            rows.append(Row(title: "Audio", detail: "On Wi-Fi. The last 30 days download by themselves"))
+        }
+        return rows
+    }
+}
+
+#if os(macOS)
+/// One of the two cards of "What syncs, and what never does" on the Mac: a title, then lines led by a small symbol,
+/// then an optional note. A plain card; one VoiceOver element per line.
+private struct SyncFactsCard: View {
+    let title: String
+    let lines: [String]
+    let systemImage: String
+    let tint: Color
+    let note: String?
+    let id: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.Colour.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(lines, id: \.self) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 14)
+                        .accessibilityHidden(true)
+                    Text(line)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DS.Colour.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let note {
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .surfaceCard(radius: DS.Radius.list)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(id)
+    }
+}
+#endif

@@ -5,7 +5,8 @@ import TranscribeDesign
 import TranscribeKit
 
 /// The "Working out who said what" card (§6.3; restyled to board R-iPhone-Processing in the redesign of 2026-12-16,
-/// tranche 2.8): a plain white card at the foot of the processing transcript. `TranscriptView` places it, collapses it
+/// tranche 2.8; a floating glass panel since the glass build of 2026-12-19, `recording-in-place.md`): a card at the
+/// foot of the processing transcript. `TranscriptView` places it, collapses it
 /// into `CollapsedProgressPill` on "Show transcript now" and removes it once the recording is ready (the card shows
 /// three ticks when the stage reaches `.ready`).
 ///
@@ -55,7 +56,11 @@ struct ProcessingPanel: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { buttonsHeight = $0 }
         }
         .padding(EdgeInsets(top: 18, leading: 18, bottom: 12, trailing: 18))
-        .background { ProcessingCardBackground() }
+        // A floating glass panel over the transcript (glass build of 2026-12-19, boards M-Processing and
+        // P-Processing): the kit's `glassPanel` over the same plain underlay the sidebar and the inspector have, so
+        // the words stay on a surface.
+        .background { ProcessingCardUnderlay() }
+        .glassPanel(radius: DS.Radius.nowCard)
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Processing.card)
@@ -179,20 +184,13 @@ struct ProcessingPanel: View {
     }
 }
 
-/// The card's plain surface: white (the dark card in dark mode), radius `DS.Radius.nowCard`, the board's soft shadow
-/// (0, 10, blur 30, 16 %) on the iPhone, a hairline on the Mac. Not glass: it is content laid over the transcript,
-/// not a control.
-private struct ProcessingCardBackground: View {
+/// The plain surface inside the card's glass: the app's surface at the glass underlay's strength, radius
+/// `DS.Radius.nowCard`. The glass itself is the kit's `glassPanel` (`ProcessingPanel.body`).
+private struct ProcessingCardUnderlay: View {
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.nowCard, style: .continuous)
-        #if os(macOS)
-        shape.fill(DS.Colour.surface)
-            .overlay { shape.strokeBorder(DS.Colour.divider, lineWidth: 1) }
-            .shadow(color: DS.Colour.shadow.opacity(0.10), radius: 10, x: 0, y: 4)
-        #else
-        shape.fill(DS.Colour.surface)
-            .shadow(color: DS.Colour.shadow.opacity(0.16), radius: 15, x: 0, y: 10)
-        #endif
+        RoundedRectangle(cornerRadius: DS.Radius.nowCard, style: .continuous)
+            .fill(DS.Colour.glassUnderlay)
+            .accessibilityHidden(true)
     }
 }
 

@@ -105,7 +105,11 @@ struct SortIntoSpacesView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(iOS)
+        .glassWash()
+        #else
         .screenBackground()
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.SpaceSort.working)
     }

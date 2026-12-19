@@ -37,7 +37,13 @@ struct SpacesPage<Content: View>: View {
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // The glass build (2026-12-19): on the iPhone the page sits under floating glass (the bar's buttons, the tab
+        // bar), so it takes the wash; the Mac shows it in a sheet, on the plain ground.
+        #if os(iOS)
+        .glassWash()
+        #else
         .screenBackground()
+        #endif
     }
 }
 

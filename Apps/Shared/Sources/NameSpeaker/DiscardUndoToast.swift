@@ -11,6 +11,9 @@ private let discardLog = Logger(subsystem: "ai.w2solutions.transcribe", category
 // puts `showDiscardUndo` in the environment the sheet inherits and draws the toast over the screen below. Anything
 // else that discards (People's swipe, the transcript chip's menu) can call `showDiscardUndo` too, so there is one
 // toast for every discard.
+//
+// The same host also shows the naming payoff toast (glass build of 2026-12-19, `NamingPayoffToast.swift`): it puts
+// `showNamingPayoff` in the environment beside `showDiscardUndo`, so every root that hosts the one hosts the other.
 
 extension EnvironmentValues {
     /// Shows the Undo toast for a discard. Set by `discardUndoHost()`; nil where no host is above.
@@ -35,17 +38,40 @@ private struct DiscardUndoHost: ViewModifier {
     @Environment(\.toastDuration) private var toastDuration
     @State private var shown: DiscardUndo?
     @State private var generation = 0
+    /// The naming payoff: the line showing now, and a count that restarts its timer for each new payoff.
+    @State private var payoffLine: String?
+    @State private var payoffPages: [String] = []
+    @State private var payoffGeneration = 0
 
     func body(content: Content) -> some View {
         content
             .environment(\.showDiscardUndo, { (undo: DiscardUndo) in show(undo) })
+            .environment(\.showNamingPayoff, { (payoff: NamingPayoff) in showPayoff(payoff) })
             .overlay(alignment: .bottom) {
-                if let shown {
-                    DiscardUndoToast(text: shown.toast, toastID: toastID, undoID: undoID) { undo(shown) }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12 + bottomInset)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                VStack(spacing: 8) {
+                    if let payoffLine {
+                        NamingPayoffToast(text: payoffLine)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if let shown {
+                        DiscardUndoToast(text: shown.toast, toastID: toastID, undoID: undoID) { undo(shown) }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12 + bottomInset)
+            }
+            .task(id: payoffGeneration) {
+                guard payoffGeneration > 0 else { return }
+                let hold = max(Duration.seconds(NamingPayoff.holdSeconds), toastDuration)
+                // One line at a time: the payoff, then the note when the voice could not be remembered.
+                for page in payoffPages {
+                    withAnimation(.snappy) { payoffLine = page }
+                    AccessibilityNotification.Announcement(page).post()
+                    try? await Task.sleep(for: hold)
+                    guard !Task.isCancelled else { return }
+                }
+                withAnimation(.snappy) { payoffLine = nil }
             }
             .task(id: generation) {
                 guard generation > 0 else { return }
@@ -61,6 +87,14 @@ private struct DiscardUndoHost: ViewModifier {
         withAnimation(.snappy) { shown = undo }
         generation += 1
         AccessibilityNotification.Announcement(undo.toast).post()
+    }
+
+    /// A new payoff replaces the one showing (its timer starts again).
+    private func showPayoff(_ payoff: NamingPayoff) {
+        let pages = payoff.pages
+        guard !pages.isEmpty else { return }
+        payoffPages = pages
+        payoffGeneration += 1
     }
 
     private func undo(_ undo: DiscardUndo) {

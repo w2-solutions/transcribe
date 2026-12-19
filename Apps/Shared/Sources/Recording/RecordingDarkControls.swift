@@ -153,3 +153,45 @@ struct SegmentMeter: View {
         .accessibilityHidden(true)
     }
 }
+
+/// A worded control on the dark screen's top row (glass build of 2026-12-19, board M-Recording): "Pop Out", "Chat ⌘J",
+/// "Show in Transcribe". A symbol and a title in a capsule on 12 % white; accent-filled while `isOn` (the chat is
+/// open). `keys` draws key caps after the title. Plain fills, not glass: the dark screen is the surface.
+struct DarkPillButton: View {
+    let title: String
+    let systemImage: String
+    var isOn = false
+    var keys: String?
+    var help: String?
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .recordingFont(14, mac: 12, weight: .medium, relativeTo: .subheadline)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .recordingFont(14, mac: 12, weight: .semibold, relativeTo: .subheadline)
+                    .lineLimit(1)
+                if let keys {
+                    KeyCap(keys, onDark: true)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(isOn ? DS.Colour.onAccent : RecordingDarkPalette.text)
+            .padding(.horizontal, 12)
+            .frame(minHeight: RecordingLayout.topButton)
+            .background(Capsule().fill(isOn ? DS.Colour.accent : RecordingDarkPalette.chipFill))
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.4)
+        }
+        .buttonStyle(DarkPressStyle())
+        .fixedSize()
+        .accessibilityLabel(title)
+        #if os(macOS)
+        .help(help ?? title)
+        #endif
+    }
+}

@@ -55,9 +55,19 @@ final class MacSelection {
     var renameFromList: UUID?
     /// Bumped to give the recording list the keyboard focus (after a rename started from a row).
     var listFocusRequest = 0
-    /// The chat inspector shows beside the transcript (toolbar Chat, View → Show Chat ⌘J, ⋯ Chat About This
-    /// Recording). In memory only; it stays open across recordings, each of which gets a new chat.
-    var chatOpen = false
+    /// The transcript's inspector (glass build of 2026-12-19): open or not, and its tab (Summary, Info, Chat).
+    /// `MacHomeDetail` loads it from `AppSettings.macInspectorOpen` and `macInspectorTab` and saves it back.
+    var inspector = TranscriptInspectorState()
+    /// Chat shows beside the transcript (View → Show Chat ⌘J, ⋯ Chat About This Recording): the inspector is open at
+    /// its Chat tab. Setting true opens the inspector at Chat; false closes the inspector only while it is at Chat.
+    /// A plain computed property over `inspector` (no storage of its own), so every older caller keeps working.
+    var chatOpen: Bool {
+        get { inspector.showsChat }
+        set { inspector.setShowsChat(newValue) }
+    }
+    /// The detail pane shows the running recording (`MacRecordingPane`), not a transcript. Set by a start from inside
+    /// the app and by the capturing row; cleared by `showLibraryRecording(_:)` and when a shared copy is chosen.
+    var showsLiveRecording = false
     /// The shared copy selected in the timeline (`SharedCopy.key`), shown in the right pane while `sidebar` is its
     /// sender.
     var sharedCopy: String?
@@ -66,6 +76,7 @@ final class MacSelection {
     /// that selects a recording goes through here.
     func showLibraryRecording(_ id: UUID) {
         if sidebar.libraryFilter == nil { sidebar = .all }
+        showsLiveRecording = false
         recording = id
     }
 }

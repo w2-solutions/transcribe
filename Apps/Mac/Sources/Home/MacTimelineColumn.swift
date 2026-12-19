@@ -6,9 +6,9 @@ import TranscribeDesign
 import TranscribeKit
 import UniformTypeIdentifiers
 
-/// The Mac home's left column (board A2-Mac; `home-timeline.md` "Mac home as built"), 384 wide, beside
-/// the spaces (`MacSpacesSidebar`): the Now card and the timeline. The record control, Settings and the privacy footer are in the
-/// sidebar.
+/// The Mac home's list column (board Main; `home-timeline-built.md` "Mac window shell (glass build)"), beside the
+/// sidebar: under the top bar's strip (and the scope bar while searching, both `MacHomeHeader`), the chosen space's
+/// header and the timeline. The Now card is in the sidebar's Now area, the record control in the top bar.
 ///
 /// The timeline is the user's recordings and, under All, the copies shared with them (read where they are in
 /// `Sharing.store`, never copied), narrowed by the header's search and the switcher's space (`MacHomeModel`), under
@@ -53,9 +53,7 @@ struct MacTimelineColumn: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        NowCardView()
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 8)
+                        // The Now card moved to the sidebar's Now area (`MacSidebarNowArea`, glass build).
                         // An empty library while the speech models get ready or failed to load: the full setup
                         // card (the Now card shows setup only with recordings). Moved from the old list at the swap.
                         if recordings.isEmpty, ModelsCard.isShown(env.models) {
@@ -100,6 +98,10 @@ struct MacTimelineColumn: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacHome.column)
+        // The scope bar's "3 results": the rows shown while a search narrows the timeline.
+        .onChange(of: home.query.isNarrowing ? content.order.count : nil, initial: true) { _, count in
+            if home.searchResultCount != count { home.searchResultCount = count }
+        }
         // The list, not the search field, has the keyboard when the window opens (the field is the first text field in it).
         // `defaultFocus` does not win over AppKit's choice of first responder, so it is taken back just after.
         .task {
@@ -303,6 +305,7 @@ struct MacTimelineColumn: View {
             .padding(.top, i == 0 ? 4 : 14)
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // The headings stick over the rows on the wash: the plain ground keeps the rows from showing through.
             .background(DS.Colour.ground)
     }
 
@@ -390,7 +393,16 @@ struct MacTimelineColumn: View {
         switch item {
         case .recording(let id):
             if env.recorder.recordingID == id, env.libraryRecording(id)?.stage == .capturing {
-                router.presentRecording()
+                // The running recording: in the detail pane where it lives there, else its window (after Pop Out, or
+                // a start from the shortcut, the menu bar item or a call prompt).
+                if home.recordingPlacement == .pane {
+                    if selection.sidebar.libraryFilter == nil { selection.sidebar = .all }
+                    // Its row is the selected one; set directly, since `showLibraryRecording` ends the live view.
+                    selection.recording = id
+                    selection.showsLiveRecording = true
+                } else {
+                    router.presentRecording()
+                }
                 return
             }
             openWithFindIfSearching(id)
@@ -399,6 +411,7 @@ struct MacTimelineColumn: View {
         case .shared(let key, let owner):
             selection.sidebar = .sharedFrom(owner)
             selection.sharedCopy = key
+            selection.showsLiveRecording = false
             env.sharedWithMe?.markSeen(key: key)
         }
         listFocused = true

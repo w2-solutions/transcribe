@@ -336,6 +336,7 @@ struct MacRootView: View {
         if let copyKey, let copy = shared.copy(key: copyKey) {
             selection.sidebar = .sharedFrom(copy.ownerKey)
             selection.sharedCopy = copyKey
+            selection.showsLiveRecording = false
             shared.markSeen(key: copyKey)
         } else if let owner = ownerKey ?? sections.first?.ownerKey, sections.contains(where: { $0.ownerKey == owner }) {
             selection.sidebar = .sharedFrom(owner)

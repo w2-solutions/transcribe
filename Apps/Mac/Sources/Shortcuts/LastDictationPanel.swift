@@ -10,9 +10,16 @@ import TranscribeKit
 /// (`FixLearning`). The first time there is one and the user has never been asked, the panel asks first; either answer
 /// copies, and only Learn from Fixes learns and turns learning on. As with the always-on consent, Return never chooses
 /// Learn from Fixes (it has no keyboard shortcut and the field is disabled while asking) and Esc is Not Now.
+///
+/// Beside the buttons (glass build of 2026-12-19, board M-MenuBar): "Word list…", which opens Settings → Dictation
+/// where the list and the switch are, and whether "Learn from my fixes" is on, so the user knows before copying
+/// whether a fix will be learned. The panel stays open behind Settings.
 struct LastDictationPanel: View {
     static let windowID = "lastDictation"
     static let width: CGFloat = 460
+    static let wordList = "Word list…"
+    static let learningOn = "Learn from my fixes is on"
+    static let learningOff = "Learn from my fixes is off"
 
     @Environment(MacShortcuts.self) private var shortcuts
     @Environment(\.dismissWindow) private var dismissWindow
@@ -45,6 +52,14 @@ struct LastDictationPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(AX.DictationWords.panelHint)
                 HStack {
+                    Button(Self.wordList) { shortcuts.showShortcutSettings() }
+                        .buttonStyle(.link)
+                        .accessibilityIdentifier(AX.MacMenus.lastDictationWordList)
+                    Text(shortcuts.settings.learnFromFixes ? Self.learningOn : Self.learningOff)
+                        .font(DS.Typo.meta)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .lineLimit(1)
+                        .accessibilityIdentifier(AX.MacMenus.lastDictationLearning)
                     Spacer()
                     Button(DictationWordsCopy.cancel) { close() }
                         .keyboardShortcut(.cancelAction)

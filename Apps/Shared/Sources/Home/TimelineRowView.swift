@@ -18,6 +18,10 @@ import TranscribeKit
 /// What it shows is worked out once per rebuild of the list (`HomeTimelineEntry`: the chip, VoiceOver's summary and
 /// whether the preview is an overview), so its body only lays it out and reads the live status (smooth scrolling,
 /// 2026-12-17; `home-scroll.md`).
+///
+/// Glass build of 2026-12-19 (board P-Home; `iphone-glass.md`): on the iPhone the rail is gone and the card fills the
+/// row's width; its first line is the time, the length and the space ("2:24 pm · 27 min · Personal", the space still
+/// `home.row.<i>.space`), so the title line no longer ends with the length. The Mac keeps the rail.
 struct TimelineRowView: View {
     let row: TimelineRow
     /// The row's place in the timeline, counted from 0 across sections: `AX.Home.row(index)`.
@@ -73,6 +77,23 @@ struct TimelineRowView: View {
 
     var body: some View {
         let status = liveStatus
+        layout(status)
+        .fixedSize(horizontal: false, vertical: true)
+        .contentShape(Rectangle())
+        .onTapGesture { onOpen?() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Home.row(index))
+        .accessibilityValue(row.kind)
+    }
+
+    /// iPhone: the card alone, starting with its meta line. Mac: the rail (time, space name), then the card.
+    @ViewBuilder private func layout(_ status: LibraryRowStatus?) -> some View {
+        #if os(iOS)
+        TimelineCard(style: row.item.isShared ? .outlined : .filled, isSelected: isSelected) {
+            metaLine(status)
+            card(status)
+        }
+        #else
         HStack(alignment: .top, spacing: 8) {
             TimelineRail(time: row.time, spaceName: row.spaceName, showsLine: showsLine,
                          spaceID: row.spaceName == nil ? nil : AX.Home.rowSpace(index))
@@ -80,12 +101,33 @@ struct TimelineRowView: View {
                 card(status)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .contentShape(Rectangle())
-        .onTapGesture { onOpen?() }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AX.Home.row(index))
-        .accessibilityValue(row.kind)
+        #endif
+    }
+
+    /// "2:24 pm · 27 min · Personal": the time, the length (not while it is still being recorded) and, under All, the
+    /// space of the user's own recording. Only the space is read by VoiceOver here ("Space, Personal", as the rail's):
+    /// the card's summary already says the time and the length.
+    private func metaLine(_ status: LibraryRowStatus?) -> some View {
+        var words = row.time
+        if !row.duration.isEmpty, status != .recording { words += " · " + row.duration }
+        return HStack(spacing: 0) {
+            Text(verbatim: row.spaceName == nil ? words : words + " · ")
+                .scaledFont(size: 12, relativeTo: .caption)
+                .monospacedDigit()
+                .foregroundStyle(DS.Colour.secondary)
+                .lineLimit(1)
+                .accessibilityHidden(true)
+            if let spaceName = row.spaceName {
+                Text(verbatim: spaceName)
+                    .scaledFont(size: 12, relativeTo: .caption)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityLabel("Space, \(spaceName)")
+                    .accessibilityIdentifier(AX.Home.rowSpace(index))
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     // MARK: The card
@@ -130,6 +172,8 @@ struct TimelineRowView: View {
                 .lineLimit(1)
                 .accessibilityIdentifier(AX.Home.rowTitle(index))
             Spacer(minLength: 8)
+            // The iPhone says the length on the card's meta line.
+            #if os(macOS)
             if !row.duration.isEmpty, status != .recording {
                 Text(verbatim: row.duration)
                     .scaledFont(size: 13, relativeTo: .footnote)
@@ -137,6 +181,7 @@ struct TimelineRowView: View {
                     .foregroundStyle(DS.Colour.secondary)
                     .lineLimit(1)
             }
+            #endif
         }
         .overlay { summaryElement(status) }
     }

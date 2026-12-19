@@ -16,6 +16,8 @@ paths:
 
 # Search tab: the filter line and speed (2026-12-17)
 
+The glass build of 2026-12-19 changed parts of this (the iPhone's Home header, first run and rows, the Now card's glass shell, People's headings and filter, the person page's tiles and Advanced, the Mac's inline naming): `iphone-glass.md`, which wins where it disagrees.
+
 Two changes to the Search tab of the redesign of 2026-12-16 (`home-timeline-built.md` "Search tab as built"), at Liam's request on 2026-12-17: "search section on phone is difficult to know other filter options after you select the first one. can it be more intuitive like it is for the mac app", and "performance is a bit clunky when in search section on phone". Built on the branch `rd/f-search`, written without a compiler; nothing here has been built or run. Where `home-timeline-built.md` disagrees, this file wins.
 
 ## The filter line (iPhone and the shared view)

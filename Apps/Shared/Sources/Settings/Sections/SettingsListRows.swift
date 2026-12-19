@@ -178,21 +178,32 @@ extension SettingsListRow where Leading == EmptyView {
     }
 }
 
-/// A switch row: the title, the switch at the right. Put the control's id on this view.
+/// A switch row: the title (with an optional line under it, the glass build's boards), the switch at the right. Put
+/// the control's id on this view. The line under the title is the switch's VoiceOver hint, not part of its label.
 struct SettingsListToggle: View {
     let title: String
     @Binding var isOn: Bool
     var isEnabled = true
+    var subtitle: String? = nil
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            Text(title)
-                .modifier(SettingsListTitleFont())
-                .foregroundStyle(DS.Colour.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                #if os(macOS)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                #endif
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .modifier(SettingsListTitleFont())
+                    .foregroundStyle(DS.Colour.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .modifier(SettingsListSubtitleFont())
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                }
+            }
+            #if os(macOS)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #endif
         }
         .toggleStyle(.switch)
         #if os(macOS)
@@ -203,6 +214,7 @@ struct SettingsListToggle: View {
         .frame(minHeight: SettingsListMetrics.minHeight)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.5)
+        .accessibilityHint(subtitle ?? "")
     }
 }
 
@@ -289,8 +301,8 @@ struct SettingsListStatus: View {
 }
 
 /// A pill button inside a card (the iCloud page's "Sync Now" and "Sync Audio Now", side by side): 44 high, accent tint
-/// on a 10 % accent fill (Mac: 24 high, a grey fill, ink text, as the boards' Copy, Details… and Sync Now).
-/// `isDestructive` draws its title in red (the Mac's "Remove iCloud Copy…").
+/// on a 10 % accent fill (Mac: a capsule 26 high, a grey fill, ink text, as the glass boards' Copy, Install and Sync
+/// Now). `isDestructive` draws its title in red (the Mac's "Remove iCloud Copy…", on the faint destructive fill).
 struct SettingsPillButtonStyle: ButtonStyle {
     var isDestructive = false
 
@@ -299,9 +311,12 @@ struct SettingsPillButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(isDestructive ? DS.Colour.destructive : DS.Colour.ink)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .background(Capsule(style: .continuous)
+                .fill(isDestructive ? DS.Colour.destructiveFill : DS.Colour.neutralFill))
+            .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.6 : 1)
         #else
         configuration.label

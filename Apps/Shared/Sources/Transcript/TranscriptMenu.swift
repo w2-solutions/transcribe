@@ -3,7 +3,7 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The ⋯ menu of a transcript (redesign §2.3.1, §2.3.4). Ready and failed: Find in transcript, Rename… (starts the
+/// The ⋯ menu of a transcript (redesign §2.3.1, §2.3.4; regrouped in the glass build of 2026-12-19, see `items`). Ready and failed: Find in transcript, Rename… (starts the
 /// title's in-place edit), Tags…, Name speakers… (while a voice has no name), Hide filler words, Summarise again (while
 /// this device can make the summary; "Summarise again with" a submenu of its ready models when it has two or more), Chat about this recording (with turns), Share audio… (with local audio) and
 /// Delete recording. Processing: Rename…, Tags… and Delete recording. Copy and Share live in the Copy
@@ -34,60 +34,114 @@ struct TranscriptMoreMenu: View {
     var canDelete: Bool = true
     let onDelete: () -> Void
 
+    /// Mac (glass build of 2026-12-19): drawn as a `GlassToolbarLabel`, for use inside a `GlassToolbarGroup`.
+    var glass: Bool = false
+    /// AI ▸ Find Sections (`tag-sections.md`): nil hides it (too short a recording, no models, the processing layout).
+    var onFindSections: (() -> Void)? = nil
+    /// Find Sections is running for this recording: the item reads "Finding sections…" and is disabled.
+    var findingSections: Bool = false
+
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
-        Menu {
-            if layout == .ready {
-                Button(title("Find in transcript", mac: "Find in Transcript"), systemImage: "magnifyingglass", action: onFind)
-                    .accessibilityIdentifier(AX.Transcript.searchButton)
+        if glass {
+            Menu {
+                items
+            } label: {
+                GlassToolbarLabel(systemImage: "ellipsis")
             }
-            Button("Rename…", systemImage: "pencil", action: onRename)
-                .accessibilityIdentifier(AX.Transcript.Menu.rename)
-            Button("Tags…", systemImage: "face.smiling", action: onTags)
-                .accessibilityIdentifier(AX.Transcript.Menu.tags)
-            if layout == .ready {
-                if showsNameSpeakers {
-                    Button(title("Name speakers…", mac: "Name Speakers…"), systemImage: "person.2", action: onNameSpeakers)
-                        .accessibilityIdentifier(AX.Transcript.nameSpeakersButton)
-                }
-                if let hideFillers {
-                    Toggle(isOn: hideFillers) {
-                        Label(title("Hide filler words", mac: "Hide Filler Words"), systemImage: "text.badge.minus")
-                    }
-                    .accessibilityIdentifier(AX.Transcript.Menu.hideFillers)
-                }
-                if let recording = summaryRecording, let jobs = env.summaries {
-                    let menu = jobs.modelMenu(status: jobs.viewStatus(of: recording))
-                    summariseAgain(recording, jobs: jobs, menu: menu)
-                    if jobs.offersRedo(recording) { redo(recording, jobs: jobs, menu: menu) }
-                }
-                if let onChat {
-                    Button(SummaryCopy().chatAboutThisRecording, systemImage: "bubble.left.and.text.bubble.right",
-                           action: onChat)
-                        .accessibilityIdentifier(AX.Transcript.Menu.chat)
-                }
-                if let audioURL {
-                    Divider()
-                    ShareLink(item: audioURL, preview: SharePreview(shareTitle)) {
-                        Label(title("Share audio…", mac: "Share Audio…"), systemImage: "waveform")
-                    }
-                    .accessibilityIdentifier(AX.Transcript.Menu.shareAudio)
-                }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More Options")
+            .accessibilityLabel("More options")
+            .accessibilityIdentifier(AX.Transcript.moreButton)
+        } else {
+            Menu {
+                items
+            } label: {
+                Label("More options", systemImage: "ellipsis")
             }
-            if canDelete {
-                Divider()
-                Button(title("Delete recording", mac: "Delete Recording…"), systemImage: "trash", role: .destructive,
-                       action: onDelete)
-                    .accessibilityIdentifier(AX.Transcript.Menu.delete)
-            }
-        } label: {
-            Label("More options", systemImage: "ellipsis")
+            .menuIndicator(.hidden)
+            .help("More Options")
+            .accessibilityLabel("More options")
+            .accessibilityIdentifier(AX.Transcript.moreButton)
         }
-        .menuIndicator(.hidden)
-        .help("More Options")
-        .accessibilityLabel("More options")
-        .accessibilityIdentifier(AX.Transcript.moreButton)
+    }
+
+    /// The items, in the glass build's order (board M-Transcript-Menus): Find in Transcript, Rename…, Tags…, Name
+    /// Speakers…, Hide Filler Words; the "AI" submenu (Redo Summary, Tags and Space; Summarise Again, or Summarise
+    /// Again With its models; Find Sections); Chat About This Recording and Share Audio…; Delete Recording…. Every
+    /// item the menu had is still here, under the same id.
+    @ViewBuilder private var items: some View {
+        if layout == .ready {
+            Button(title("Find in transcript", mac: "Find in Transcript"), systemImage: "magnifyingglass", action: onFind)
+                .accessibilityIdentifier(AX.Transcript.searchButton)
+        }
+        Button("Rename…", systemImage: "pencil", action: onRename)
+            .accessibilityIdentifier(AX.Transcript.Menu.rename)
+        Button("Tags…", systemImage: "face.smiling", action: onTags)
+            .accessibilityIdentifier(AX.Transcript.Menu.tags)
+        if layout == .ready {
+            if showsNameSpeakers {
+                Button(title("Name speakers…", mac: "Name Speakers…"), systemImage: "person.2", action: onNameSpeakers)
+                    .accessibilityIdentifier(AX.Transcript.nameSpeakersButton)
+            }
+            if let hideFillers {
+                Toggle(isOn: hideFillers) {
+                    Label(title("Hide filler words", mac: "Hide Filler Words"), systemImage: "text.badge.minus")
+                }
+                .accessibilityIdentifier(AX.Transcript.Menu.hideFillers)
+            }
+            aiMenu
+            if onChat != nil || audioURL != nil {
+                Divider()
+            }
+            if let onChat {
+                Button(SummaryCopy().chatAboutThisRecording, systemImage: "bubble.left.and.text.bubble.right",
+                       action: onChat)
+                    .accessibilityIdentifier(AX.Transcript.Menu.chat)
+            }
+            if let audioURL {
+                ShareLink(item: audioURL, preview: SharePreview(shareTitle)) {
+                    Label(title("Share audio…", mac: "Share Audio…"), systemImage: "waveform")
+                }
+                .accessibilityIdentifier(AX.Transcript.Menu.shareAudio)
+            }
+        }
+        if canDelete {
+            Divider()
+            Button(title("Delete recording", mac: "Delete Recording…"), systemImage: "trash", role: .destructive,
+                   action: onDelete)
+                .accessibilityIdentifier(AX.Transcript.Menu.delete)
+        }
+    }
+
+    /// "AI ▸": what a model does again for this recording. Left out when it would be empty (no model ready here and
+    /// no Find Sections).
+    @ViewBuilder private var aiMenu: some View {
+        let jobs = env.summaries
+        let menu = summaryRecording.flatMap { recording in jobs.map { $0.modelMenu(status: $0.viewStatus(of: recording)) } }
+        let offersSummary = menu.map { $0.moreMenu != .none } ?? false
+        if offersSummary || onFindSections != nil {
+            Divider()
+            Menu {
+                if let recording = summaryRecording, let jobs, let menu {
+                    if jobs.offersRedo(recording) { redo(recording, jobs: jobs, menu: menu) }
+                    summariseAgain(recording, jobs: jobs, menu: menu)
+                }
+                if let onFindSections {
+                    Button(findingSections ? SectionCopy.findingSections : SectionCopy.findSections,
+                           systemImage: "sparkles", action: onFindSections)
+                        .disabled(findingSections)
+                        .accessibilityIdentifier(AX.Transcript.Menu.findSections)
+                }
+            } label: {
+                Label("AI", systemImage: "sparkles")
+            }
+            .accessibilityIdentifier(AX.Transcript.Menu.ai)
+        }
     }
 
     private func title(_ phone: String, mac: String) -> String { CopyControl.title(phone, mac: mac) }

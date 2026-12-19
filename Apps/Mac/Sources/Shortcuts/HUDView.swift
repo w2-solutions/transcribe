@@ -3,7 +3,7 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The HUD's glass capsule: a symbol, a title and a detail line, and during a dictation the input level and at most
+/// The HUD's glass capsule (the kit's `glassCapsule()` since the glass build of 2026-12-19): a symbol, a title and a detail line, and during a dictation the input level and at most
 /// two lines of live text (the most recent words; the panel is kept out of screen sharing). The wording is
 /// `DictationHUD`'s. No buttons: a click anywhere on a notice with an action runs it (`HUDPanel`).
 struct HUDView: View {
@@ -84,7 +84,7 @@ struct HUDView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .frame(minWidth: 280, maxWidth: 440, minHeight: 56)
-        .glassEffect(.regular, in: .capsule)
+        .glassCapsule()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Dictation.hud)
     }

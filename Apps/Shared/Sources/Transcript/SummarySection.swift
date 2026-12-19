@@ -201,17 +201,25 @@ struct SummarySection: View {
         return SummaryOwnerColours.table(named.map { (name: $0.displayName, slot: slots[$0.key] ?? $0.colourSlot) })
     }
 
-    /// The lead paragraph. Limited: three lines, the last fading when the overview goes on, no text selection, and
+    /// The collapsed overview's lines: two on the iPhone (glass build of 2026-12-19, board P-Transcript), three on
+    /// the Mac.
+    #if os(iOS)
+    static let collapsedLines = 2
+    #else
+    static let collapsedLines = 3
+    #endif
+
+    /// The lead paragraph. Limited: `collapsedLines` lines, the last fading when the overview goes on, no text selection, and
     /// (with more to show) a tap expands it. Otherwise every line, selectable. Its heights whole and at three lines are
     /// measured behind it.
     @ViewBuilder
     private func overviewText(_ overview: String, limited: Bool, fades: Bool, tapExpands: Bool) -> some View {
-        let text = SummaryOverviewText(text: overview, lineLimit: limited ? 3 : nil, fades: fades)
+        let text = SummaryOverviewText(text: overview, lineLimit: limited ? Self.collapsedLines : nil, fades: fades)
             .background(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     SummaryOverviewText(text: overview, lineLimit: nil, fades: false)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wholeHeight = $0 }
-                    SummaryOverviewText(text: overview, lineLimit: 3, fades: false)
+                    SummaryOverviewText(text: overview, lineLimit: Self.collapsedLines, fades: false)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cutHeight = $0 }
                 }
                 .hidden()

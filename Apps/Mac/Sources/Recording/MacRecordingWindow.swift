@@ -8,16 +8,22 @@ import TranscribeKit
 /// Hide button) only hides it; the recording keeps running and the main window's toolbar live strip brings it back.
 /// Since the redesign of 2026-12-16 (tranche 2.8, board R-Mac-Recording) the whole window is the dark recording ground,
 /// title-bar strip included, in light mode too: `RecordingView` paints its own content dark and this fills the window.
+/// Since the glass build of 2026-12-19 it shows only after Pop Out, or for a start from the shortcut, the menu bar item
+/// or a call prompt (`MacRecordingStarter`, `recording-in-place.md`); a start from inside the app shows in the main
+/// window's detail pane, and "Show in Transcribe" here moves the recording there.
 struct MacRecordingWindow: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Environment(MacSelection.self) private var selection
     @Environment(MacWindowOpener.self) private var opener
+    @Environment(MacRecordingStarter.self) private var starter
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        RecordingView()
+        RecordingView(placement: .window)
+            // "Show in Transcribe" (board M-PopOut): the recording moves into the main window's detail pane.
+            .environment(\.recordingShowInApp, { starter.showInApp() })
             .frame(minWidth: 380, minHeight: 440)
             .containerBackground(RecordingDarkPalette.background, for: .window)
             .accessibilityIdentifier(AX.Mac.recordingWindow)
