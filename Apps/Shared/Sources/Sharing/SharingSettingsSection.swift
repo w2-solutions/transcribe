@@ -18,8 +18,18 @@ struct SharingSettingsSection: View {
     @State private var leaving: SharedSenderItem?
     @State private var toast = SettingsToast()
     @State private var errorText: String?
+    /// Add from Contacts…: a pick, then Invite (`contact-sharing-new.md`).
+    @State private var contactRequest: ContactPickRequest?
+    /// New Contact…: the short form, then Invite.
+    @State private var isCreatingContact = false
+    /// Invite for a contact, as a sheet of its own.
+    @State private var inviting: InviteContactRequest?
 
     private var syncOn: Bool { env.sync != nil && env.settings.syncEnabled }
+
+    /// Contacts leads (2026-12-19, Liam): with Contacts and invites on, People offers Add from Contacts… and New
+    /// Contact… first, and the name-only form only as a quiet "Add Without a Contact…".
+    private var contactsFirst: Bool { env.contacts != nil && ContactInvitesRelease.isOn }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
@@ -45,6 +55,28 @@ struct SharingSettingsSection: View {
                     router.path.append(.sharePerson(id))
                 }
             }
+        }
+        .sheet(isPresented: $isCreatingContact) {
+            NewContactForm { card in inviteAfterSheet(card) }
+        }
+        .contactPicker($contactRequest) { card in invite(card) }
+        .inviteContactSheet($inviting) { text in
+            toast.show(text, systemImage: "checkmark", id: AX.Sharing.toast)
+        }
+    }
+
+    // MARK: Contacts
+
+    private func invite(_ card: ContactCard) {
+        let profiles = (try? env.container.mainContext.fetch(FetchDescriptor<VoiceProfile>())) ?? []
+        inviting = InviteContactRequest.forContact(card, book: env.contacts, profiles: profiles)
+    }
+
+    /// After New Contact…'s sheet has gone, so Invite's sheet is not refused for showing over a closing one.
+    private func inviteAfterSheet(_ card: ContactCard) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            invite(card)
         }
     }
 
@@ -114,12 +146,42 @@ struct SharingSettingsSection: View {
                 .accessibilityIdentifier(AX.Sharing.person(i))
                 .accessibilityValue(status)
             }
+            if contactsFirst {
+                Button { contactRequest = ContactPickRequest() } label: {
+                    SettingsListAction(title: SharingCopy.sheetAddFromContacts, systemImage: "person.crop.circle",
+                                       role: syncOn ? .accent : .disabled)
+                }
+                .buttonStyle(.plain)
+                .disabled(!syncOn)
+                .accessibilityIdentifier(AX.Sharing.addFromContacts)
+                Button { isCreatingContact = true } label: {
+                    SettingsListAction(title: NewContactCopy.button, systemImage: "person.crop.circle.badge.plus",
+                                       role: syncOn ? .accent : .disabled)
+                }
+                .buttonStyle(.plain)
+                .disabled(!syncOn)
+                .accessibilityIdentifier(AX.Sharing.newContact)
+            } else {
+                Button { isAdding = true } label: {
+                    SettingsListAction(title: SharingCopy.addPersonButton, systemImage: "person.badge.plus",
+                                       role: syncOn ? .accent : .disabled)
+                }
+                .buttonStyle(.plain)
+                .disabled(!syncOn)
+                .accessibilityIdentifier(AX.Sharing.addPerson)
+            }
+        }
+        if contactsFirst {
+            ListFootnote(NewContactCopy.encourage, id: AX.Sharing.contactsNote)
             Button { isAdding = true } label: {
-                SettingsListAction(title: SharingCopy.addPersonButton, systemImage: "person.badge.plus",
-                                   role: syncOn ? .accent : .disabled)
+                Text(NewContactCopy.addWithoutContact)
+                    .font(DS.Typo.meta)
+                    .foregroundStyle(syncOn ? DS.Colour.secondary : DS.Colour.tertiary)
+                    .underline()
             }
             .buttonStyle(.plain)
             .disabled(!syncOn)
+            .padding(.horizontal, 4)
             .accessibilityIdentifier(AX.Sharing.addPerson)
         }
     }

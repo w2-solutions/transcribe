@@ -18,6 +18,8 @@ extension AX {
         static func speakerInvite(_ i: Int) -> String { "share.speaker.\(i).invite" }
         static let addFromContacts = "share.addFromContacts"
         static let addPerson = "share.addPerson"
+        /// "New Contact…" (2026-12-19), beside Add from Contacts….
+        static let newContact = "share.newContact"
         static let note = "share.note"
         /// Value its title.
         static let button = "share.button"

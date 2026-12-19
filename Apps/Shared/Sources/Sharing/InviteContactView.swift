@@ -355,6 +355,32 @@ struct InviteContactRequest: Identifiable, Equatable {
     var personID: UUID?
 }
 
+extension InviteContactRequest {
+    /// Invite for a contact (picked, or just made with New Contact…): the card's full name, every labelled number and
+    /// address beyond the recipient's own, the job line, and the voice the contact is linked to here, if any (whose
+    /// name the person then takes). Used by the share sheet's Add from Contacts… and Settings → Sharing (no target).
+    @MainActor
+    static func forContact(_ card: ContactCard, book: ContactBook?, profiles: [VoiceProfile],
+                           target: ShareTarget? = nil, targetTitle: String? = nil,
+                           level: ShareLevel? = nil) -> InviteContactRequest {
+        let voiceID = book?.profileID(forContact: card.identifier)
+        let profile = voiceID.flatMap { id in profiles.first { $0.id == id } }
+        var recipient = InviteRecipient.make(card: card, voiceName: profile?.name)
+        // Invite's card shows the contact as Contacts names it ("Karan Mehta"); the person's label comes from the
+        // voice, else the given name (`InviteContactModel.personLabel`).
+        if !card.fullName.isEmpty { recipient.name = card.fullName }
+        let more = card.phones.map { InviteAddressOption(address: .phone($0.value), label: $0.label) }
+            + card.emails.map { InviteAddressOption(address: .email($0.value), label: $0.label) }
+        let voice = profile.map { p in
+            InviteVoice(id: p.id, name: p.name, slot: p.colourSlot,
+                        recordings: Set(p.speakers.compactMap { $0.recording?.id }).count)
+        }
+        return InviteContactRequest(recipient: recipient, more: more, subtitle: card.detailLine,
+                                    givenName: card.givenName.isEmpty ? nil : card.givenName, voice: voice,
+                                    target: target, targetTitle: targetTitle, level: level)
+    }
+}
+
 /// Invite pushed over the share sheet's content (the sheet keeps its detents; "Back" returns to it).
 private struct InviteContactPresentation: ViewModifier {
     @Binding var request: InviteContactRequest?
