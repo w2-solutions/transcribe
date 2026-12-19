@@ -59,6 +59,8 @@ final class MacSharingTests: FlowTestCase {
         let app = launchOwner()
         app.portBOpenRow(2)
         app.waitFor(AX.Transcript.screen)
+        // The sharing line is on the inspector's Info tab (glass build).
+        app.showTranscriptInfo()
         XCTAssertFalse(app.element(AX.Transcript.sharedLine).waitForExistence(timeout: 2), "C is shared with nobody")
         app.contextMenu(on: app.waitFor(AX.Home.row(2)), choose: ["Share…"])
         app.waitFor(AX.Share.sheet)
@@ -131,6 +133,8 @@ final class MacSharingTests: FlowTestCase {
         let app = launchOwner()
         app.portBOpenRow(0)
         app.waitFor(AX.Transcript.screen)
+        // The sharing line is on the inspector's Info tab (glass build).
+        app.showTranscriptInfo()
         let line = app.waitFor(AX.Transcript.sharedLine)
         Wait.label(line, contains: "Shared with Sam")
         XCTAssertFalse(line.label.contains("Alex"), "Alex gets B only")

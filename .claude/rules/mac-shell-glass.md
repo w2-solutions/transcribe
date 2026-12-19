@@ -38,7 +38,7 @@ built" (the timeline's data, rows, keys and menus there still hold). The kit rul
   the pane, or its window when `recordingPlacement == .window`), `NowCardView()` (left out only while it would show
   the recording and nothing else), "Always-on · Off" with Turn On (`AlwaysOnMenuItem.choose`), and the place line
   (`MacHomeFooter`, `mac.home.footer`, opens Settings → iCloud).
-- **Top bar** (`MacTopBar(sidebarShown:)`, given `fit.showsSidebar` by `MacHomeView`; `mac.shell.topBar`, 52 high; it keeps the window's edge while no sidebar shows, and offers Show Sidebar only while the sidebar is hidden by choice): `RecordCapsule` "Record" (`mac.home.recordControl`; menu
+- **Top bar** (the logo `RecordKey` at `.toolbar` replaced the `RecordCapsule` described here on 2026-12-19, same ids: `redesign-glass-status.md` "Polish round") (`MacTopBar(sidebarShown:)`, given `fit.showsSidebar` by `MacHomeView`; `mac.shell.topBar`, 52 high; it keeps the window's edge while no sidebar shows, and offers Show Sidebar only while the sidebar is hidden by choice): `RecordCapsule` "Record" (`mac.home.recordControl`; menu
   `mac.home.source`, label "Record From", value the source) with `MacRecordMenuItems` (the three verbs of
   `RecordMenuModel`, ids `mac.toolbar.record.source.<raw>`, then Import Audio… and Always-On Listening…); while
   recording "Stop · 12:04" (`mac.toolbar.stop`, `starter.stop()`). Then the search field in `GlassSearchField`
@@ -74,7 +74,7 @@ built" (the timeline's data, rows, keys and menus there still hold). The kit rul
 - **Pinned headings** draw `glassWashSlice()` (kit, `Glass.swift`): the window's own wash, lined up with the window, so
   a heading hides the rows under it and shows no band. They start where the rows' times start. The sidebar has
   `.zIndex(1)`, so its shadow falls on them too.
-- **One "Spaces" heading**: the kit's `SpaceSidebar` draws it (small capitals, Edit and New on its line).
+- **One "Spaces" heading**: the kit's `SpaceSidebar` draws it (small capitals). Manage Spaces… is its ⋯ (under the pointer) and right-click; "+ New Space" is the list's last row (Liam, 2026-12-19).
 - **One filled row**: the place (Recordings, People, Shared with Me). The chosen space is semibold with a 3 pt accent bar
   at its edge, no fill; it keeps the selected trait.
 - **The time is one line**: the Mac's `TimelineRail` is 70 wide (was 62) and shrinks to 0.85 at most. The iPhone's is

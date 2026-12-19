@@ -11,6 +11,11 @@ import XCTest
         #if os(macOS)
         // No window animations, and no windows restored from an earlier run (each test starts from the seed).
         app.launchArguments += ["-NSAutomaticWindowAnimationsEnabled", "NO", "-ApplePersistenceIgnoreState", "YES"]
+        // A window with room for the sidebar, the list and the inspector, whatever size an earlier run left it at: the
+        // app remembers its frame, and at 700 × 520 it hides two of them (2026-12-19).
+        if !extraArguments.contains("-NSWindow Frame main") {
+            app.launchArguments += ["-NSWindow Frame main", "40 60 1280 820 0 0 1512 949 "]
+        }
         #endif
         var env: [String: String] = ["TRANSCRIBE_SPEED": speed]
         if let seed { env["TRANSCRIBE_SEED"] = seed }

@@ -20,6 +20,17 @@ Split out of `redesign-status.md` on 2026-12-19 (that file was at its size limit
 - **Seen, left for a design decision**: on the Name sheet's first detent (540 pt) the keyboard covers the lower half of "Not now / More options", and the subtitle sits right under the grabber; in the People filter "Shared With You" is drawn smaller than the other two.
 - **Not run**: any Mac UI test or Mac launch, so nothing of the Mac app has been seen. Selection against double-click-to-play in `TurnRow` compiles with both; whether they work together is not known.
 
+## Polish round (2026-12-19, branch `claude/project-thread-837in0`; not shipped, on hold for Liam's review)
+
+- **Dead clicks, fixed**. The transcript's scroll view reached up under the Mac toolbar strip and took the clicks on Share, Copy, ⋯ and the inspector toggle (clipping stops drawing, not clicks): the strip is `.zIndex(1)` over the pane (`MacTranscriptPaneLayout`), as the top bar is (`MacHomeView`). The toggle also disabled itself once the inspector was closed: `inspectorFits` now asks whether there is room, open or not. Hide and Show Sidebar remove their own button, which lost the next click: they change the setting in a `Task`, after the click. Keep all three. `MacGlassShellTests.testTheTranscriptToolbarAnswersClicks` and `testTheSidebarHidesAndShows` cover them.
+- **Record key** (Liam: "i liked the record button when it was the main logo icon"): the top bar has the logo `RecordKey` at `.toolbar` (44 pt, `window.scaled(by: 0.6875)`) instead of the red capsule, with the Record From chevron (also the key's right-click). While recording the same key is red with the live meter, the time beside it; its label is "Stop recording". The first-launch pane has the key too (`.compact`). `RecordCapsule` stays in the kit, unused by the apps.
+- **New Space** is the spaces list's last row, as board Main draws it; Manage Spaces… is on the heading's ⋯ (under the pointer) and right-click. Ids unchanged.
+- **A picked contact needs no typed name**: `contact-sharing-new.md`.
+- **Alignment pass**, screen by screen (four areas, then sheets), with every before and after picture read. What is now shared: the list columns' insets (`MacHomeMetrics.listEdgeInset` 8, `listTextInset` 20, People too), Library and Today on one line, the spaces' names on the Library labels' edge, the inspector's 12 pt inset, Settings' page inset and 28 pt pills, one Mac sheet style (`sheetChrome` in `SpacesCommon.swift`: title at the cards' edge, pills at the bottom right). Small windows (700 × 520): the search prompt is "Search", the recording pill keeps the dot and the time, People's list is at least 312 pt.
+- **Pictures**: `design/glass-shots/G3/` (fake engine; light, with `80`, `81`, `24`, `31` and `32` dark).
+- **The full Mac UI suite was stopped at Liam's request** on 2026-12-19, in `MacSharingTests`, on the build before this round: 19 of 30 classes complete, 122 tests passed, 17 failed. Never run on the glass build: the rest of `MacSharingTests`, `MacShortcutsTests`, `MacSmokeTests`, `MacSummaryTests`, `MacSyncTests`, `MacTranscriptTests`, `MacTranscriptRedesignTests`, `MacUpdatesTests`, `MacVoiceGroupsTests`, `MacVoicesTests`.
+- **Run for this round**: both apps build; kit tests of the changed suites 85 of 85; Mac `MacGlassShellTests` 6 of 6, `MacCallPromptRedesignTests` 4 of 4, `MacSharingTests` 4 of 4 (two steps now open the Info tab), `MacHomeRedesignTests` 8 of 9 (`testDraggingARowOntoASpaceFilesItThere` fails, as it did before this round); iPhone `ContactsRedesignTests` and `InviteContactTests` 12 of 12. `UITestApp.launch` now always opens a 1280 × 820 Mac window: the remembered size of an earlier run hid the sidebar. `MacNameSpeakerTests`, `MacPeopleRedesignTests` and the Settings classes were not rerun after the alignment pass.
+
 ## What was built (by workstream)
 
 - **W1 design kit**: the glass wrappers every screen draws glass through (`GlassSidebar`, `GlassToolbarGroup`, `RecordCapsule`, `GlassInspector`, `GlassToast`, `CapabilityRow`). `redesign-kit.md` "The glass build's kit".
@@ -64,6 +75,6 @@ New files are picked up by `project.yml`'s folder sources (`UITests/Mac`, `UITes
 
 ## Not yet verified
 
-- Everything on the Mac beyond compiling, the iPhone UI classes not in "Gate G1", the full `swift test`, real devices and real iCloud. Each rule file above names what it is least sure of.
+- On the Mac, the classes named under "Polish round" as never run or failing; the iPhone UI classes not in "Gate G1", the full `swift test`, real devices and real iCloud. Each rule file above names what it is least sure of.
 - Never launch this build's Debug Mac app without `-useFakeEngine` (CLAUDE.md's hard rule; the UI tests' launcher always passes it).
 - The numbers in `redesign-status.md` and CLAUDE.md "Not yet verified" predate this build and do not cover it.
